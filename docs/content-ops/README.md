@@ -67,6 +67,8 @@ It prints the desk path. Open `QUEUE.md`. That is the review surface. Episode fo
 
 A single-folder `init` still exists for one off-desk experiment. Real content work uses the floor. See [floor.md](floor.md).
 
+Not sure what to make? Ask the agent for a trope scan first (Claude Code, `/youtube-trope-scan`). Its show card names a trope people are watching in Japan or Korea, three ways to tell it in a world of your own, and the command that starts the show.
+
 Then give the brief: premise, cast (with real ages), set, the hook, the lines, and whether plates already exist. No series arc yet: the arc is chosen at episode 2.
 
 ## Coming from the internal kit

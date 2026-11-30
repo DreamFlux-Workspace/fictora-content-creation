@@ -1,14 +1,15 @@
 export const meta = {
   name: 'youtube-trope-scan',
-  description: 'Scan Japanese and Korean YouTube for original drawn stories and report the tropes we can rebuild, with demand and supply per trope',
+  description: 'Scan Japanese and Korean YouTube for original drawn stories, report the tropes we can rebuild with demand and supply per trope, and write a show card per trope',
   whenToUse: 'A trope scan, trend scan or demand-supply gap check on native JP/KR YouTube. Args: {repo, out, markets?, tropes?, judge_top?, pages?, expand?, min_age_days?, max_age_days?}. See .claude/skills/youtube-trope-scan/SKILL.md.',
   phases: [
     { title: 'Queries', detail: 'native search queries per trope, confirmed by autocomplete', model: 'opus' },
     { title: 'Scan', detail: 'search, filter, rank, cut judging batches', model: 'sonnet' },
     { title: 'Judge', detail: 'one agent per batch fills look, source and trope', model: 'sonnet' },
     { title: 'Existing-work check', detail: 'web search for a published work behind every copyable video', model: 'sonnet' },
-    { title: 'Merge', detail: 'validate, write judgments.csv, re-render the report', model: 'sonnet' },
+    { title: 'Merge', detail: 'validate, write judgments.csv, re-render the report, gather each trope\'s numbers', model: 'sonnet' },
     { title: 'Gap read', detail: 'demand and supply per trope', model: 'opus' },
+    { title: 'Show cards', detail: 'per copyable trope: the numbers, three renditions, the start command', model: 'opus' },
   ],
 }
 
@@ -249,13 +250,15 @@ const MERGE_SCHEMA = {
 }
 const mergePrompt =
   `${GOAL}\n\n` +
-  `Merge the judgments and re-render the report. Run both commands exactly as written; do not edit any file.\n\n` +
+  `Merge the judgments, re-render the report and gather each copyable trope's numbers. Run the commands exactly as written; do not edit any file.\n\n` +
   `1. ${judgingTool} merge --out "${out}"\n` +
   `   On success it prints a JSON summary. If it exits non-zero it names a file and lists what is wrong with it: ` +
   `return ok=false with that whole message as error, and zeros for the counts.\n` +
   `2. Only after step 1 succeeds, re-render the report from the cache:\n   ${scanCommand}\n` +
-  `   Its "fetched this run" line should read search=0 suggest=0 enrich=0. Set refetched_anything to whether any of the three is above zero.\n\n` +
-  `Return the summary's numbers unchanged.`
+  `   Its "fetched this run" line should read search=0 suggest=0 enrich=0. Set refetched_anything to whether any of the three is above zero.\n` +
+  `3. Only after step 2 succeeds:\n   ${judgingTool} cards --out "${out}"\n` +
+  `   It writes ${judging}/cards.json from the re-rendered videos.csv. If it exits non-zero, return ok=false with its message as error.\n\n` +
+  `Return the step 1 summary's numbers unchanged.`
 let merged = await agent(mergePrompt, { label: 'merge and render', model: 'sonnet', effort: 'low', schema: MERGE_SCHEMA })
 if (merged && !merged.ok) {
   log(`merge refused: ${merged.error}`)
@@ -275,17 +278,19 @@ if (merged && !merged.ok) {
 if (!merged || !merged.ok) return { ok: false, stage: 'Merge', error: merged ? merged.error : 'the merge agent did not finish', out }
 log(`${merged.copyable_yes} copyable after the check, ${merged.copyable_unclear} unclear, ${merged.unjudged_kept_videos} kept videos unjudged`)
 
-phase('Gap read')
-const gap = await agent(
+const gapPrompt =
   `${GOAL}\n\n` +
     `Write the gap read for the person choosing the next show. They have not seen this run.\n\n` +
     `Read:\n` +
-    `- ${out}/report.md : the funnel and the "Copyable tropes" table per market.\n` +
+    `- ${judging}/cards.json : one entry per market and copyable trope, with its videos, channels, median views per month, lengths, subscribers and top videos. ` +
+    `Use these numbers unchanged for every per-trope figure; do not recompute them.\n` +
+    `- ${out}/report.md : the funnel and the query-group tables per market.\n` +
     `- ${out}/videos.csv : every kept video. The copyable ones have copyable = yes; trope, look, based_on, title_meaning and judgment_note are filled for judged rows only.\n` +
     `- ${judging}/proposed_tropes.json : tropes a judge proposed that are not in the vocabulary.\n` +
     `- ${vocabulary} : what each trope name means.\n\n` +
-    `Compute every number with a short Python script over videos.csv; do not estimate from reading. ` +
-    `Views per month is views / age in days x 30 from one snapshot, so it is a rate, not a total.\n\n` +
+    `Compute every other number with a short Python script over videos.csv; do not estimate from reading. ` +
+    `Use the views_per_month column as it stands. It is views / age in days x 30 from one snapshot, so it is a rate, not a total. ` +
+    `Claim nothing about a file you have not quoted from.\n\n` +
     `Write ${out}/gap_read.md with these parts, in this order:\n` +
     `1. The answer in three sentences or fewer: which tropes show the strongest demand from original drawn work in each market.\n` +
     `2. One table per market, one row per copyable trope, sorted by median views per month: videos, distinct channels, median views per month, ` +
@@ -299,35 +304,59 @@ const gap = await agent(
     `the region setting is partial; and any trope with fewer than three videos is an example, not a measurement. Mark those rows in the tables.\n\n` +
     `Write plain declarative sentences. No sales language, no advice the numbers do not support, no recommendation to copy any specific video. ` +
     `Every claim carries its count.\n\n` +
-    `Return the path, a two-sentence headline, and the top tropes per market.`,
-  {
-    label: 'write gap read',
-    model: 'opus',
-    effort: 'medium',
-    schema: {
-      type: 'object',
-      properties: {
-        path: { type: 'string' },
-        headline: { type: 'string' },
-        top_tropes: {
-          type: 'array',
-          items: {
-            type: 'object',
-            properties: {
-              market: { type: 'string' },
-              trope: { type: 'string' },
-              videos: { type: 'integer' },
-              channels: { type: 'integer' },
-              median_views_per_month: { type: 'number' },
-            },
-            required: ['market', 'trope', 'videos', 'channels', 'median_views_per_month'],
-          },
+    `Return the path, a two-sentence headline, and the top tropes per market.`
+const GAP_SCHEMA = {
+  type: 'object',
+  properties: {
+    path: { type: 'string' },
+    headline: { type: 'string' },
+    top_tropes: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          market: { type: 'string' },
+          trope: { type: 'string' },
+          videos: { type: 'integer' },
+          channels: { type: 'integer' },
+          median_views_per_month: { type: 'number' },
         },
+        required: ['market', 'trope', 'videos', 'channels', 'median_views_per_month'],
       },
-      required: ['path', 'headline', 'top_tropes'],
     },
   },
-)
+  required: ['path', 'headline', 'top_tropes'],
+}
+
+const cardsPrompt =
+  `${GOAL}\n\n` +
+  `Write the show cards: for each trope this run found an original drawn video for, what the team needs to start a show of its own on that trope.\n\n` +
+  `1. Read the section "Show cards" in ${rubric}, then ${judging}/cards.json, which holds each card's numbers. Do not edit that file. ` +
+  `Each card carries its trope, the trope's description, and its model videos with native titles, title meanings and notes.\n` +
+  `2. Write ${judging}/renditions.json as {"cards": [...]}, one object per card, with exactly the fields that section names.\n` +
+  `3. Run:\n   ${judgingTool} render-cards --out "${out}"\n` +
+  `   It lists every problem. Fix renditions.json and run it again until it prints "valid": true. It writes ${out}/show_cards.md.\n\n` +
+  `Return the path of show_cards.md and the counts. valid must be the command's own last answer.`
+const CARDS_SCHEMA = {
+  type: 'object',
+  properties: {
+    path: { type: 'string' },
+    valid: { type: 'boolean' },
+    cards: { type: 'integer' },
+    measured: { type: 'integer' },
+  },
+  required: ['path', 'valid', 'cards', 'measured'],
+}
+
+phase('Gap read')
+const [gap, cards] = await parallel([
+  () => agent(gapPrompt, { label: 'write gap read', phase: 'Gap read', model: 'opus', effort: 'medium', schema: GAP_SCHEMA }),
+  () =>
+    merged.copyable_yes
+      ? agent(cardsPrompt, { label: 'write show cards', phase: 'Show cards', model: 'opus', effort: 'medium', schema: CARDS_SCHEMA })
+      : null,
+])
+if (cards) log(`${cards.cards} show cards, ${cards.measured} of them measured`)
 
 return {
   ok: true,
@@ -339,6 +368,7 @@ return {
   existing_work_checks: checks,
   proposed_tropes: merged.proposed_tropes,
   gap_read: gap ? gap.path : null,
+  show_cards: cards && cards.valid ? cards.path : null,
   headline: gap ? gap.headline : null,
   top_tropes: gap ? gap.top_tropes : [],
 }

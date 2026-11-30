@@ -266,6 +266,233 @@ def test_a_cleared_new_trope_is_reported_as_proposed_with_its_videos(
     }
 
 
+def _card_row(
+    market: str, video_id: str, channel: str, per_month: int, **overrides: str
+) -> dict[str, str]:
+    base = {
+        "market": market,
+        "url": f"https://www.youtube.com/watch?v={video_id}",
+        "title": f"【異世界漫画】{video_id}",
+        "title_meaning": f"meaning of {video_id}",
+        "channel": channel,
+        "channel_id": channel,
+        "subscribers": "1000",
+        "duration_s": "600",
+        "views_per_month": str(per_month),
+        "look": "anime",
+        "based_on": "original",
+        "trope": "exiled healer",
+        "copyable": "yes",
+        "judgment_note": "",
+    }
+    return {**base, **overrides}
+
+
+def _cards(rows: list[dict[str, str]]) -> list[dict[str, Any]]:
+    return judging.build_cards(rows, VOCABULARY, {"exiled healer": "power-fantasy"}, {})
+
+
+def _rendition(market: str, trope: str, **overrides: Any) -> dict[str, Any]:
+    base = {
+        "market": market,
+        "trope": trope,
+        "engine_beats": ["thrown out", "the skill matters", "the group falls apart"],
+        "renditions": [
+            {"world": "a tram depot", "premise": "p1"},
+            {"world": "a lighthouse", "premise": "p2"},
+            {"world": "a night market", "premise": "p3"},
+        ],
+        "hook": "she hands back the key",
+        "title_pattern": {"native": "【異世界漫画】…", "meaning": "other-world manga"},
+        "avoid": [],
+    }
+    return {**base, **overrides}
+
+
+def test_a_card_reads_demand_and_supply_from_the_copyable_videos_only() -> None:
+    cards = _cards(
+        [
+            _card_row("jp", "a", "c1", 300, duration_s="1200"),
+            _card_row("jp", "b", "c2", 100),
+            _card_row("jp", "c", "c3", 200, subscribers="5000"),
+            _card_row("jp", "held", "c4", 9000, copyable="unclear"),
+            _card_row("jp", "re", "c5", 9000, copyable="no", based_on="reupload"),
+        ]
+    )
+
+    assert len(cards) == 1
+    card = cards[0]
+    assert (card["videos"], card["channels"], card["evidence"]) == (3, 3, "measured")
+    assert card["median_views_per_month"] == 200
+    assert (card["median_length_min"], card["episodes_at_longest_band"]) == (10.0, 10)
+    assert card["median_channel_subscribers"] == 1000
+    assert (card["language"], card["lane"]) == ("ja", "power-fantasy")
+    assert card["description"] == VOCABULARY["exiled healer"]
+    assert [v["url"][-1] for v in card["model_videos"]] == ["a", "c", "b"]
+    assert [h["views_per_month"] for h in card["held_back"]] == [9000]
+    assert card["title_words"] == [{"word": "異世界漫画", "channels": 3}]
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        [_card_row("kr", "a", "c1", 500), _card_row("kr", "b", "c2", 400)],
+        [_card_row("kr", v, "one channel", 500) for v in "abc"],
+    ],
+    ids=["two videos", "three videos from one channel"],
+)
+def test_a_card_below_three_videos_on_three_channels_is_an_example(
+    rows: list[dict[str, str]],
+) -> None:
+    assert [c["evidence"] for c in _cards(rows)] == ["example"]
+
+
+def test_measured_cards_come_before_examples_whatever_the_example_earns() -> None:
+    rows = [_card_row("jp", v, f"c{v}", 100) for v in "abc"] + [
+        _card_row("jp", "big", "cz", 99999, trope="kind stew")
+    ]
+
+    assert [(c["trope"], c["evidence"]) for c in _cards(rows)] == [
+        ("exiled healer", "measured"),
+        ("kind stew", "example"),
+    ]
+
+
+def test_a_proposed_trope_gets_its_card_with_the_judges_description() -> None:
+    cards = judging.build_cards(
+        [_card_row("kr", "a", "c1", 100, trope="new: cursed inn")],
+        VOCABULARY,
+        {},
+        {"cursed inn": {"description": "an inn that charges in years of life"}},
+    )
+
+    assert [(c["trope"], c["description"], c["lane"]) for c in cards] == [
+        ("new: cursed inn", "an inn that charges in years of life", "")
+    ]
+
+
+@pytest.mark.parametrize(
+    ("renditions", "error"),
+    [
+        ([], "jp / exiled healer: no rendition"),
+        (
+            [_rendition("jp", "exiled healer"), _rendition("kr", "kind stew")],
+            "kr / kind stew: not a card of this run",
+        ),
+        (
+            [_rendition("jp", "exiled healer")] * 2,
+            "jp / exiled healer: written 2 times",
+        ),
+        (
+            [_rendition("jp", "exiled healer", engine_beats=["one", "two"])],
+            "engine_beats must be 3 to 5 sentences",
+        ),
+        (
+            [
+                _rendition(
+                    "jp", "exiled healer", renditions=[{"world": "w", "premise": "p"}]
+                )
+            ],
+            "renditions must be 3 objects",
+        ),
+        (
+            [
+                _rendition(
+                    "jp",
+                    "exiled healer",
+                    renditions=[{"world": "A depot", "premise": "p"}] * 3,
+                )
+            ],
+            "each rendition needs a different world",
+        ),
+        ([_rendition("jp", "exiled healer", hook=" ")], "hook is empty"),
+        (
+            [_rendition("jp", "exiled healer", title_pattern={"native": "x"})],
+            "title_pattern needs native and meaning",
+        ),
+        ([_rendition("jp", "exiled healer", avoid="none")], "avoid must be a list"),
+    ],
+)
+def test_renditions_are_held_to_the_cards(
+    renditions: list[dict[str, Any]], error: str
+) -> None:
+    cards = _cards([_card_row("jp", "a", "c1", 100)])
+
+    errors = judging.check_renditions(cards, {"cards": renditions})
+
+    assert any(error in e for e in errors), errors
+
+
+def _write_card_run(out: Path) -> None:
+    rows = [_card_row("jp", v, f"c{v}", 100 * n) for n, v in enumerate("abc", 1)]
+    (out / "judging").mkdir(parents=True)
+    with (out / "videos.csv").open("w", encoding="utf-8", newline="") as fh:
+        writer = csv.DictWriter(fh, fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows(rows)
+    (out / "run.json").write_text(
+        json.dumps({"as_of": "2026-11-30T09:00:00+00:00"}), encoding="utf-8"
+    )
+
+
+def test_show_cards_carry_the_numbers_the_starters_and_the_start_command(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(judging, "load_vocabulary", lambda: VOCABULARY)
+    monkeypatch.setattr(judging, "load_lanes", lambda: {})
+    _write_card_run(tmp_path)
+    assert judging.main(["cards", "--out", str(tmp_path)]) == 0
+    (tmp_path / "judging" / "renditions.json").write_text(
+        json.dumps({"cards": [_rendition("jp", "exiled healer", avoid=["the golem"])]}),
+        encoding="utf-8",
+    )
+
+    assert judging.main(["render-cards", "--out", str(tmp_path)]) == 0
+
+    page = (tmp_path / "show_cards.md").read_text(encoding="utf-8")
+    assert "Scan of 2026-11-30." in page
+    assert "## JP: exiled healer" in page
+    assert "**Measured.** 3 copyable videos on 3 channels." in page
+    assert (
+        "| 200 | 10.0 min (10.0 to 10.0) | 1,000 | anime (3) | not set | ja |" in page
+    )
+    assert "- *a tram depot.* p1" in page
+    assert "about 10 episodes joined" in page
+    assert "- the golem" in page
+    assert "--language ja --delivery-format landscape" in page
+
+
+def test_show_cards_are_not_written_from_invalid_renditions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(judging, "load_vocabulary", lambda: VOCABULARY)
+    monkeypatch.setattr(judging, "load_lanes", lambda: {})
+    _write_card_run(tmp_path)
+    judging.main(["cards", "--out", str(tmp_path)])
+    (tmp_path / "judging" / "renditions.json").write_text(
+        json.dumps({"cards": []}), encoding="utf-8"
+    )
+
+    with pytest.raises(
+        SystemExit,
+        match=r"renditions\.json is invalid:\n  jp / exiled healer: no rendition",
+    ):
+        judging.main(["render-cards", "--out", str(tmp_path)])
+
+    assert not (tmp_path / "show_cards.md").exists()
+
+
+def test_cards_refuse_a_videos_file_that_was_never_judged(tmp_path: Path) -> None:
+    _write_run(tmp_path, [_row("jp", "a")])
+
+    with pytest.raises(SystemExit, match="has no judgment columns"):
+        judging.main(["cards", "--out", str(tmp_path)])
+
+
+def test_every_shipped_trope_names_a_posting_lane() -> None:
+    assert all(judging.load_lanes().values())
+
+
 def test_the_merged_file_has_exactly_the_columns_the_traction_report_reads() -> None:
     assert judging.JUDGMENTS_COLUMNS == ["video_id", *ynt.JUDGMENT_COLUMNS]
     assert judging.JUDGING_DIR and ynt.JUDGMENTS_FILE == "judgments.csv"

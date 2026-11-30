@@ -57,3 +57,20 @@ Propose `new: <name>` only when no entry fits and you can state the engine in on
 ## The existing-work check
 
 Every `yes` is checked once more before it counts, by a search for a published manga, light novel, web novel, webtoon or anime with the same title or the same distinctive premise. The check writes `yes`, `no` or `unclear` with the evidence it found. Only `no` leaves the video copyable. Default to `unclear` when the search is thin.
+
+## Show cards
+
+After the merge, every trope with a copyable video gets a show card. `judging/cards.json` holds each card's numbers and its model videos. You write the story half: one object per card in `judging/renditions.json`, as `{"cards": [...]}`.
+
+| Field | What to write |
+| --- | --- |
+| `market`, `trope` | Copied from the card, unchanged. |
+| `engine_beats` | 3 to 5 sentences: the trope's turns in order. Each beat must hold for every model video on the card, so it names no setting, job or object. |
+| `renditions` | Exactly 3 objects `{world, premise}`. Each puts the same beats in a different world. `world` is a few words. `premise` is one sentence a person could start a brief from: who, where, the unfair moment, the turn. |
+| `hook` | The first three seconds, as one image or one spoken line, by the runbook's hook rule (`docs/content-ops/runbook.md`, "The hook: the first three seconds"). |
+| `title_pattern` | `{native, meaning}`. `native` is a title skeleton in the market's language built from the words the model titles share, with the story's own parts as slots in angle brackets. `meaning` says it in English. |
+| `avoid` | What belongs to one model video, or to a work its existing-work note names, and must not be reused: a named item, a job paired with its device, a signature scene. An empty list when nothing is that specific. |
+
+A rendition keeps the engine and changes everything else: the world, the lead's job, the object the turn hangs on, the stakes. None of the three worlds may be a model video's world, and no rendition uses a real person, an existing character or a title from the card. Write for the card's market, in English.
+
+An example card gets renditions like any other. The page marks it as not evidence of demand.
