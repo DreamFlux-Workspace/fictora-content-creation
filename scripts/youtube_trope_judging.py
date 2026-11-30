@@ -8,6 +8,8 @@ the same way:
 ``validate``    check one judged batch against the rubric's enums, the trope vocabulary and the batch's own ids
 ``candidates``  list a market's videos judged copyable, for the existing-work check
 ``merge``       apply the existing-work checks and write ``<out>/judgments.csv`` for the traction report
+``cards``       gather the numbers behind each copyable trope into one show card per market and trope
+``render-cards``  check the written renditions against the cards and write ``<out>/show_cards.md``
 
 Files live under ``<out>/judging/``::
 
@@ -16,6 +18,9 @@ Files live under ``<out>/judging/``::
     batch_jp_01.judged.json  {"judgments": [{video_id, title_meaning, look, based_on, trope, trope_description?,
                              copyable, note?}]}, written by whoever judged the batch
     ip_check_jp.json         {"checks": [{video_id, existing_work, evidence}]}, written by the existing-work check
+    cards.json               {"cards": [...]}, the numbers per copyable trope, written by ``cards``
+    renditions.json          {"cards": [{market, trope, engine_beats, renditions, hook, title_pattern, avoid}]},
+                             written by whoever turns each card's trope into stories of our own
 
 Run::
 
@@ -23,6 +28,8 @@ Run::
     uv run python scripts/youtube_trope_judging.py validate --out <out> --batch jp_01
     uv run python scripts/youtube_trope_judging.py candidates --out <out> --market jp
     uv run python scripts/youtube_trope_judging.py merge --out <out>
+    uv run python scripts/youtube_trope_judging.py cards --out <out>
+    uv run python scripts/youtube_trope_judging.py render-cards --out <out>
 
 The rubric the judgments follow is ``.claude/skills/youtube-trope-scan/RUBRIC.md``.
 """
@@ -32,8 +39,13 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import math
+import re
+import statistics
 import sys
+import unicodedata
 import urllib.request
+from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -76,6 +88,17 @@ BASED_ON = (
 COPYABLE = ("yes", "no", "unclear")
 EXISTING_WORK = ("yes", "no", "unclear")
 
+CARDS_FILE = "cards.json"
+RENDITIONS_FILE = "renditions.json"
+SHOW_CARDS_FILE = "show_cards.md"
+MEASURED_MIN = 3
+MODEL_VIDEOS_SHOWN = 3
+TITLE_WORDS_SHOWN = 8
+RENDITIONS_PER_CARD = 3
+MIN_BEATS, MAX_BEATS = 3, 5
+LONGEST_BAND_S = 60
+MARKET_LANGUAGE = {"jp": "ja", "kr": "ko"}
+
 SHEET_COLUMNS = 5
 THUMB_W, THUMB_H = 320, 180
 
@@ -95,6 +118,14 @@ def load_vocabulary(path: Path = VOCABULARY_FILE) -> dict[str, str]:
     """Trope name to description. The fixed list every video is checked against."""
     return {
         entry["name"]: entry["description"]
+        for entry in json.loads(path.read_text(encoding="utf-8"))
+    }
+
+
+def load_lanes(path: Path = VOCABULARY_FILE) -> dict[str, str]:
+    """Trope name to the posting lane it fits (docs/content-ops/posting.md)."""
+    return {
+        entry["name"]: entry.get("lane", "")
         for entry in json.loads(path.read_text(encoding="utf-8"))
     }
 
@@ -350,6 +381,353 @@ def merge(
     }
 
 
+_TITLE_SPLIT = re.compile(r"[\s【】「」『』|｜#]+")
+
+
+def _channel_of(row: Mapping[str, str]) -> str:
+    return row.get("channel_id") or row["channel"]
+
+
+def shared_title_words(rows: Sequence[Mapping[str, str]]) -> list[dict[str, Any]]:
+    """Title words used by two or more channels among ``rows``, most shared first.
+
+    Counted per channel, so one channel's series cannot fill the list with its own name.
+    """
+    channels: dict[str, set[str]] = defaultdict(set)
+    for row in rows:
+        folded = unicodedata.normalize("NFKC", row["title"]).casefold()
+        for word in _TITLE_SPLIT.split(folded):
+            if len(word) > 1:
+                channels[word].add(_channel_of(row))
+    repeated = [(w, len(cs)) for w, cs in channels.items() if len(cs) >= 2]
+    repeated.sort(key=lambda wc: (-wc[1], wc[0]))
+    return [{"word": w, "channels": n} for w, n in repeated[:TITLE_WORDS_SHOWN]]
+
+
+def _minutes(seconds: float) -> float:
+    return round(seconds / 60, 1)
+
+
+def _model_video(row: Mapping[str, str]) -> dict[str, Any]:
+    return {
+        "url": row["url"],
+        "title": row["title"],
+        "title_meaning": row["title_meaning"],
+        "views_per_month": round(float(row["views_per_month"])),
+        "length_min": _minutes(float(row["duration_s"])),
+        "channel": row["channel"],
+        "subscribers": int(row["subscribers"]) if row["subscribers"] else None,
+        "note": row["judgment_note"],
+    }
+
+
+def build_cards(
+    rows: Sequence[Mapping[str, str]],
+    vocabulary: Mapping[str, str],
+    lanes: Mapping[str, str],
+    proposed: Mapping[str, Mapping[str, Any]],
+) -> list[dict[str, Any]]:
+    """One show card per market and trope that has a copyable video, from the judged rows of videos.csv.
+
+    A card is ``measured`` with three or more copyable videos on three or more channels; below that it is an
+    ``example``. Measured cards come first, then the higher median views per month.
+    """
+    copyable: dict[tuple[str, str], list[Mapping[str, str]]] = defaultdict(list)
+    held: dict[tuple[str, str], list[Mapping[str, str]]] = defaultdict(list)
+    for row in rows:
+        if row.get("trope") and row.get("copyable") in ("yes", "unclear"):
+            target = copyable if row["copyable"] == "yes" else held
+            target[row["market"], row["trope"]].append(row)
+    cards = []
+    for (market, trope), unsorted in copyable.items():
+        videos = sorted(unsorted, key=lambda r: -float(r["views_per_month"]))
+        channels = {_channel_of(r) for r in videos}
+        lengths = [float(r["duration_s"]) for r in videos]
+        subscribers = [int(r["subscribers"]) for r in videos if r["subscribers"]]
+        looks: dict[str, int] = defaultdict(int)
+        for r in videos:
+            looks[r["look"]] += 1
+        proposal = proposed.get(trope.removeprefix(NEW_TROPE_PREFIX), {})
+        cards.append(
+            {
+                "market": market,
+                "language": MARKET_LANGUAGE.get(market, ""),
+                "trope": trope,
+                "description": vocabulary.get(trope)
+                or str(proposal.get("description") or ""),
+                "lane": lanes.get(trope, ""),
+                "evidence": "measured"
+                if min(len(videos), len(channels)) >= MEASURED_MIN
+                else "example",
+                "videos": len(videos),
+                "channels": len(channels),
+                "median_views_per_month": round(
+                    statistics.median(float(r["views_per_month"]) for r in videos)
+                ),
+                "median_length_min": _minutes(statistics.median(lengths)),
+                "shortest_min": _minutes(min(lengths)),
+                "longest_min": _minutes(max(lengths)),
+                "episodes_at_longest_band": math.ceil(
+                    statistics.median(lengths) / LONGEST_BAND_S
+                ),
+                "median_channel_subscribers": round(statistics.median(subscribers))
+                if subscribers
+                else None,
+                "looks": dict(sorted(looks.items(), key=lambda kv: (-kv[1], kv[0]))),
+                "title_words": shared_title_words(videos),
+                "model_videos": [_model_video(r) for r in videos[:MODEL_VIDEOS_SHOWN]],
+                "held_back": [
+                    {
+                        "url": r["url"],
+                        "title_meaning": r["title_meaning"],
+                        "views_per_month": round(float(r["views_per_month"])),
+                        "note": r["judgment_note"],
+                    }
+                    for r in held.get((market, trope), [])
+                ],
+            }
+        )
+    return sorted(
+        cards,
+        key=lambda c: (
+            c["market"],
+            c["evidence"] != "measured",
+            -c["median_views_per_month"],
+            c["trope"],
+        ),
+    )
+
+
+def write_cards(out: Path) -> dict[str, Any]:
+    rows = read_videos(out)
+    if "copyable" not in (rows[0] if rows else {}):
+        raise SystemExit(
+            f"{out / 'videos.csv'} has no judgment columns. Run `merge`, then render the traction report again."
+        )
+    proposed_path = judging_dir(out) / "proposed_tropes.json"
+    proposed = _read_json(proposed_path) if proposed_path.exists() else {}
+    cards = build_cards(rows, load_vocabulary(), load_lanes(), proposed)
+    path = judging_dir(out) / CARDS_FILE
+    path.write_text(
+        json.dumps({"cards": cards}, ensure_ascii=False, indent=1) + "\n",
+        encoding="utf-8",
+    )
+    return {
+        "cards_file": str(path),
+        "cards": [
+            {
+                "market": c["market"],
+                "trope": c["trope"],
+                "evidence": c["evidence"],
+                "videos": c["videos"],
+            }
+            for c in cards
+        ],
+    }
+
+
+def _filled(value: Any) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def check_renditions(cards: Sequence[Mapping[str, Any]], raw: Any) -> list[str]:
+    """Every way ``raw`` breaks the contract for ``cards``; empty when it is valid."""
+    rows = raw.get("cards") if isinstance(raw, dict) else None
+    if not isinstance(rows, list):
+        return ['the file must be an object with a "cards" list']
+    expected = [(c["market"], c["trope"]) for c in cards]
+    seen = [(r.get("market"), r.get("trope")) for r in rows if isinstance(r, dict)]
+    errors = [f"{m} / {t}: no rendition" for m, t in expected if (m, t) not in seen]
+    errors += [
+        f"{m} / {t}: not a card of this run"
+        for m, t in dict.fromkeys(seen)
+        if (m, t) not in expected
+    ]
+    errors += [
+        f"{m} / {t}: written {seen.count((m, t))} times"
+        for m, t in dict.fromkeys(seen)
+        if seen.count((m, t)) > 1
+    ]
+    for row in rows:
+        if not isinstance(row, dict):
+            errors.append("a card is not an object")
+            continue
+        name = f"{row.get('market')} / {row.get('trope')}"
+        beats = row.get("engine_beats")
+        if (
+            not isinstance(beats, list)
+            or not MIN_BEATS <= len(beats) <= MAX_BEATS
+            or not all(map(_filled, beats))
+        ):
+            errors.append(
+                f"{name}: engine_beats must be {MIN_BEATS} to {MAX_BEATS} sentences"
+            )
+        renditions = row.get("renditions")
+        if (
+            not isinstance(renditions, list)
+            or len(renditions) != RENDITIONS_PER_CARD
+            or not all(
+                isinstance(r, dict)
+                and _filled(r.get("world"))
+                and _filled(r.get("premise"))
+                for r in renditions
+            )
+        ):
+            errors.append(
+                f"{name}: renditions must be {RENDITIONS_PER_CARD} objects, each with a world and a premise"
+            )
+        elif len({r["world"].strip().casefold() for r in renditions}) < len(renditions):
+            errors.append(f"{name}: each rendition needs a different world")
+        if not _filled(row.get("hook")):
+            errors.append(f"{name}: hook is empty")
+        pattern = row.get("title_pattern")
+        if not (
+            isinstance(pattern, dict)
+            and _filled(pattern.get("native"))
+            and _filled(pattern.get("meaning"))
+        ):
+            errors.append(f"{name}: title_pattern needs native and meaning")
+        avoid = row.get("avoid")
+        if not isinstance(avoid, list) or not all(map(_filled, avoid)):
+            errors.append(
+                f"{name}: avoid must be a list of sentences (it may be empty)"
+            )
+    return errors
+
+
+def _cell(text: Any) -> str:
+    return str(text).replace("|", "\\|").replace("\n", " ")
+
+
+def _count(n: int, noun: str) -> str:
+    return f"{n:,} {noun}{'' if n == 1 else 's'}"
+
+
+def render_show_cards(
+    cards: Sequence[Mapping[str, Any]],
+    renditions: Sequence[Mapping[str, Any]],
+    as_of: str,
+) -> str:
+    """The show cards as Markdown: the numbers from ``cards``, the story starters from ``renditions``."""
+    written = {(r["market"], r["trope"]): r for r in renditions}
+    lines = [
+        "# Show cards",
+        "",
+        f"Scan of {as_of}. One card per trope that has an original drawn video in this scan. "
+        "The numbers come from `videos.csv`. The engine beats, renditions, opening and title pattern were "
+        "written from titles and thumbnails, not from watching.",
+        "",
+        f"A **measured** card has {MEASURED_MIN} or more copyable videos on {MEASURED_MIN} or more channels. "
+        "An **example** card has fewer and is not evidence of demand.",
+        "",
+        "A rendition is a starter. Pick one, rewrite it in your own words, then start the show with the command "
+        "on the card. The trope is free to reuse. The model videos' names, worlds and scenes are not.",
+    ]
+    for card in cards:
+        story = written[card["market"], card["trope"]]
+        subs = card["median_channel_subscribers"]
+        looks = ", ".join(f"{look} ({n})" for look, n in card["looks"].items())
+        lines += [
+            "",
+            f"## {card['market'].upper()}: {card['trope'].removeprefix(NEW_TROPE_PREFIX)}",
+            "",
+            f"**{card['evidence'].capitalize()}.** {_count(card['videos'], 'copyable video')} on "
+            f"{_count(card['channels'], 'channel')}."
+            + (
+                " This trope is not in the vocabulary yet."
+                if card["trope"].startswith(NEW_TROPE_PREFIX)
+                else ""
+            ),
+            "",
+            "| Median views a month | Median length | Median channel subscribers | Look | Lane | Language |",
+            "| --- | --- | --- | --- | --- | --- |",
+            f"| {card['median_views_per_month']:,} | {card['median_length_min']} min "
+            f"({card['shortest_min']} to {card['longest_min']}) | {'n/a' if subs is None else f'{subs:,}'} | "
+            f"{looks} | {card['lane'] or 'not set'} | {card['language']} |",
+            "",
+            f"**The engine.** {card['description']}",
+            "",
+            *(
+                f"{i}. {beat.strip()}"
+                for i, beat in enumerate(story["engine_beats"], 1)
+            ),
+            "",
+            "**Renditions in a world of our own.**",
+            "",
+            *(
+                f"- *{r['world'].strip()}.* {r['premise'].strip()}"
+                for r in story["renditions"]
+            ),
+            "",
+            f"**Opening three seconds.** {story['hook'].strip()}",
+            "",
+            f"**Title pattern.** {story['title_pattern']['native'].strip()} "
+            f"({story['title_pattern']['meaning'].strip()})",
+        ]
+        if card["title_words"]:
+            lines += [
+                "",
+                "Words shared across channels: "
+                + ", ".join(
+                    f"{w['word']} ({w['channels']})" for w in card["title_words"]
+                )
+                + ".",
+            ]
+        lines += [
+            "",
+            f"**Length.** The median video runs {card['median_length_min']} minutes. The kit's longest band is "
+            f"{LONGEST_BAND_S} seconds an episode, so that is about "
+            f"{_count(card['episodes_at_longest_band'], 'episode')} joined.",
+            "",
+            "**Model videos, for structure only.**",
+            "",
+            "| Video | Views a month | Length | Channel subscribers |",
+            "| --- | --- | --- | --- |",
+            *(
+                f"| [{_cell(v['title_meaning'])}]({v['url']}) | {v['views_per_month']:,} | {v['length_min']} min | "
+                f"{'n/a' if v['subscribers'] is None else format(v['subscribers'], ',')} |"
+                for v in card["model_videos"]
+            ),
+        ]
+        if story["avoid"]:
+            lines += [
+                "",
+                "**Do not reuse.**",
+                "",
+                *(f"- {a.strip()}" for a in story["avoid"]),
+            ]
+        if card["held_back"]:
+            rates = ", ".join(f"{h['views_per_month']:,}" for h in card["held_back"])
+            lines += [
+                "",
+                f"**Held back.** {_count(len(card['held_back']), 'more video')} of this trope did not clear the "
+                f"existing-work check ({rates} views a month). They are not counted above.",
+            ]
+        lines += [
+            "",
+            "**Start it.** Write `brief.md` from `docs/content-ops/templates/brief.md`, then:",
+            "",
+            "```bash",
+            'uv run fictora-produce start --series "<your title>" --prompt @brief.md '
+            f"--language {card['language']} --delivery-format landscape",
+            "```",
+        ]
+    return "\n".join(lines) + "\n"
+
+
+def write_show_cards(out: Path) -> dict[str, Any]:
+    cards = _read_json(judging_dir(out) / CARDS_FILE)["cards"]
+    path = judging_dir(out) / RENDITIONS_FILE
+    raw = _read_json(path)
+    errors = check_renditions(cards, raw)
+    if errors:
+        raise SystemExit(f"{path} is invalid:\n" + "\n".join(f"  {e}" for e in errors))
+    as_of = str(_read_json(out / "run.json")["as_of"])[:10]
+    target = out / SHOW_CARDS_FILE
+    target.write_text(render_show_cards(cards, raw["cards"], as_of), encoding="utf-8")
+    return {"show_cards": str(target), "valid": True, "cards": len(cards)}
+
+
 def write_batches(out: Path, top: int, size: int) -> dict[str, Any]:
     try:
         from PIL import Image, ImageDraw
@@ -412,7 +790,7 @@ def write_batches(out: Path, top: int, size: int) -> dict[str, Any]:
 def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = p.add_subparsers(dest="command", required=True)
-    for name in ("batches", "validate", "candidates", "merge"):
+    for name in ("batches", "validate", "candidates", "merge", "cards", "render-cards"):
         cmd = sub.add_parser(name)
         cmd.add_argument(
             "--out", type=Path, required=True, help="the traction run's output folder"
@@ -444,6 +822,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parse_args(argv)
     if args.command == "batches":
         result = write_batches(args.out, args.top, args.size)
+    elif args.command == "cards":
+        result = write_cards(args.out)
+    elif args.command == "render-cards":
+        result = write_show_cards(args.out)
     else:
         vocabulary = load_vocabulary()
         batches = load_batches(args.out)

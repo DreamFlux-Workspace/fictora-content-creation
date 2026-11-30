@@ -81,23 +81,10 @@ jobs:
       - uses: actions/checkout@v7.0.1
       - name: Skill copies are identical (.claude vs .cursor)
         run: |
-          status=0
-          for skill in episode-production trend-lab-original-story; do
-            for f in SKILL.md reference.md; do
-              a=".claude/skills/$skill/$f"
-              b=".cursor/skills/$skill/$f"
-              if [ ! -f "$a" ] || [ ! -f "$b" ]; then
-                echo "::error file=$b::missing $skill/$f in one of .claude or .cursor"
-                status=1
-                continue
-              fi
-              if ! diff -u "$a" "$b"; then
-                echo "::error file=$b::$b differs from $a; the two skill copies must stay identical"
-                status=1
-              fi
-            done
-          done
-          exit $status
+          if ! diff -ru .claude/skills .cursor/skills; then
+            echo "::error::.claude/skills and .cursor/skills differ; the two skill copies must stay identical"
+            exit 1
+          fi
 
   all-checks:
     name: All checks passed
