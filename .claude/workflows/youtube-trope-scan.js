@@ -1,15 +1,16 @@
 export const meta = {
   name: 'youtube-trope-scan',
-  description: 'Scan Japanese and Korean YouTube for original drawn stories, report the tropes we can rebuild with demand and supply per trope, and write a show card per trope',
+  description: 'Scan Japanese and Korean YouTube for original drawn stories, read the winning videos\' scripts, and write a show card per trope with an episode plan',
   whenToUse: 'A trope scan, trend scan or demand-supply gap check on native JP/KR YouTube. Args: {repo, out, markets?, tropes?, judge_top?, pages?, expand?, min_age_days?, max_age_days?}. See .claude/skills/youtube-trope-scan/SKILL.md.',
   phases: [
     { title: 'Queries', detail: 'native search queries per trope, confirmed by autocomplete', model: 'opus' },
     { title: 'Scan', detail: 'search, filter, rank, cut judging batches', model: 'sonnet' },
     { title: 'Judge', detail: 'one agent per batch fills look, source and trope', model: 'sonnet' },
     { title: 'Existing-work check', detail: 'web search for a published work behind every copyable video', model: 'sonnet' },
-    { title: 'Merge', detail: 'validate, write judgments.csv, re-render the report, gather each trope\'s numbers', model: 'sonnet' },
+    { title: 'Merge', detail: 'validate, write judgments.csv, re-render the report, fetch the copyable videos\' captions', model: 'sonnet' },
+    { title: 'Script read', detail: 'read each copyable video\'s captions and replay peaks; hold back what the script contradicts', model: 'sonnet' },
     { title: 'Gap read', detail: 'demand and supply per trope', model: 'opus' },
-    { title: 'Show cards', detail: 'per copyable trope: the numbers, three renditions, the start command', model: 'opus' },
+    { title: 'Show cards', detail: 'per copyable trope: the numbers, three renditions, an episode plan, the start command', model: 'opus' },
   ],
 }
 
@@ -46,6 +47,8 @@ const scanCommand =
   `--min-age-days ${minAge} --max-age-days ${maxAge} ` +
   `--exclude-tag official_or_trailer_hint --exclude-tag howto_or_music_hint --out "${out}"`
 const judgingTool = `cd "${repo}" && uv run python scripts/youtube_trope_judging.py`
+const teardownTool = `cd "${repo}" && uv run python scripts/youtube_trope_teardown.py`
+const teardown = `${judging}/teardown`
 
 const GOAL =
   'Goal of the whole run: find the story engines (tropes) that draw views on native Japanese and Korean YouTube ' +
@@ -245,19 +248,29 @@ const MERGE_SCHEMA = {
     proposed_tropes: { type: 'array', items: { type: 'string' } },
     unjudged_kept_videos: { type: 'integer' },
     refetched_anything: { type: 'boolean' },
+    read_batches: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: { batch: { type: 'string' }, videos: { type: 'array', items: { type: 'string' } } },
+        required: ['batch', 'videos'],
+      },
+    },
+    no_captions: { type: 'array', items: { type: 'string' } },
   },
-  required: ['ok', 'judged', 'copyable_yes', 'copyable_no', 'copyable_unclear', 'proposed_tropes', 'unjudged_kept_videos'],
+  required: ['ok', 'judged', 'copyable_yes', 'copyable_no', 'copyable_unclear', 'proposed_tropes', 'unjudged_kept_videos', 'read_batches'],
 }
 const mergePrompt =
   `${GOAL}\n\n` +
-  `Merge the judgments, re-render the report and gather each copyable trope's numbers. Run the commands exactly as written; do not edit any file.\n\n` +
+  `Merge the judgments, re-render the report and fetch the copyable videos' captions. Run the commands exactly as written; do not edit any file.\n\n` +
   `1. ${judgingTool} merge --out "${out}"\n` +
   `   On success it prints a JSON summary. If it exits non-zero it names a file and lists what is wrong with it: ` +
   `return ok=false with that whole message as error, and zeros for the counts.\n` +
   `2. Only after step 1 succeeds, re-render the report from the cache:\n   ${scanCommand}\n` +
   `   Its "fetched this run" line should read search=0 suggest=0 enrich=0. Set refetched_anything to whether any of the three is above zero.\n` +
-  `3. Only after step 2 succeeds:\n   ${judgingTool} cards --out "${out}"\n` +
-  `   It writes ${judging}/cards.json from the re-rendered videos.csv. If it exits non-zero, return ok=false with its message as error.\n\n` +
+  `3. Only after step 2 succeeds (use the Bash tool with timeout 600000):\n   ${teardownTool} fetch --out "${out}"\n` +
+  `   It fetches captions and replay data for the copyable videos and prints JSON. Return its "batches" list as read_batches and its "no_captions" list, both unchanged. ` +
+  `If it exits non-zero, return ok=false with its message as error.\n\n` +
   `Return the step 1 summary's numbers unchanged.`
 let merged = await agent(mergePrompt, { label: 'merge and render', model: 'sonnet', effort: 'low', schema: MERGE_SCHEMA })
 if (merged && !merged.ok) {
@@ -278,6 +291,75 @@ if (merged && !merged.ok) {
 if (!merged || !merged.ok) return { ok: false, stage: 'Merge', error: merged ? merged.error : 'the merge agent did not finish', out }
 log(`${merged.copyable_yes} copyable after the check, ${merged.copyable_unclear} unclear, ${merged.unjudged_kept_videos} kept videos unjudged`)
 
+phase('Script read')
+const readBatches = merged.read_batches || []
+const scriptReads = (
+  await inPairs(readBatches, (b) =>
+    agent(
+      `${GOAL}\n\n` +
+        `The judges worked from titles and thumbnails. You read what the videos actually say. ` +
+        `Read the scripts of these ${b.videos.length} videos: ${b.videos.join(', ')}.\n\n` +
+        `First read the section "Script read" in ${rubric}. Then, for each video id:\n` +
+        `1. Read ${teardown}/<id>.json : an excerpt of the video's own captions with times (lines), the stretches it covers (windows), ` +
+        `its most replayed stretches (peaks) and its chapters. Auto captions drop punctuation and mis-hear names; read through that.\n` +
+        `2. Write ${teardown}/<id>.read.json with exactly the fields that section names.\n` +
+        `3. Run:\n   ${teardownTool} validate --out "${out}" --video <id>\n` +
+        `   It lists every problem. Fix the file and run it again until it prints "valid": true. ` +
+        `Every native line you quote is checked against the transcript, so copy it from lines; do not retype it from memory or tidy it. ` +
+        `When the excerpt does not show the unfair moment or the turn, write null. Do not guess a time to make the file pass.\n\n` +
+        `Return how many reads the validator accepted.`,
+      {
+        label: `read scripts ${b.batch}`,
+        phase: 'Script read',
+        model: 'sonnet',
+        effort: 'medium',
+        schema: {
+          type: 'object',
+          properties: { batch: { type: 'string' }, videos: { type: 'integer' }, valid: { type: 'integer' } },
+          required: ['batch', 'videos', 'valid'],
+        },
+      },
+    ),
+  )
+).filter(Boolean)
+const applied = await agent(
+  `${GOAL}\n\n` +
+    `Apply the script reads, re-render the report and gather each copyable trope's numbers. Run the commands exactly as written; do not edit any file.\n\n` +
+    `1. ${teardownTool} collect --out "${out}"\n` +
+    `   It prints JSON: script_reads, and left_out (video id to the reasons a read was left out).\n` +
+    `2. ${judgingTool} merge --out "${out}"\n` +
+    `   It prints a JSON summary that now includes held_by_script_read. If it exits non-zero, return ok=false with its whole message as error.\n` +
+    `3. Only after step 2 succeeds, re-render the report from the cache:\n   ${scanCommand}\n` +
+    `4. Only after step 3 succeeds:\n   ${judgingTool} cards --out "${out}"\n` +
+    `   It writes ${judging}/cards.json from the re-rendered videos.csv. If it exits non-zero, return ok=false with its message as error.\n\n` +
+    `Return script_reads and the number of left_out entries from step 1, and held_by_script_read and the copyable counts from step 2, unchanged.`,
+  {
+    label: 'apply script reads',
+    phase: 'Script read',
+    model: 'sonnet',
+    effort: 'low',
+    schema: {
+      type: 'object',
+      properties: {
+        ok: { type: 'boolean' },
+        error: { type: 'string' },
+        script_reads: { type: 'integer' },
+        left_out: { type: 'integer' },
+        held_by_script_read: { type: 'array', items: { type: 'string' } },
+        copyable_yes: { type: 'integer' },
+        copyable_no: { type: 'integer' },
+        copyable_unclear: { type: 'integer' },
+      },
+      required: ['ok', 'script_reads', 'left_out', 'held_by_script_read', 'copyable_yes', 'copyable_no', 'copyable_unclear'],
+    },
+  },
+)
+if (!applied || !applied.ok) return { ok: false, stage: 'Script read', error: applied ? applied.error : 'the script reads were not applied', out }
+log(
+  `${applied.script_reads} scripts read by ${scriptReads.length} agents, ${applied.left_out} left out, ` +
+    `${applied.held_by_script_read.length} videos held back by their own script; ${applied.copyable_yes} copyable now`,
+)
+
 const gapPrompt =
   `${GOAL}\n\n` +
     `Write the gap read for the person choosing the next show. They have not seen this run.\n\n` +
@@ -297,10 +379,13 @@ const gapPrompt =
     `median length in minutes, median channel subscribers, and the top video as a link with its English title meaning.\n` +
     `3. Demand against supply, per market: where few channels serve a trope that still earns high views per month, say so and name the numbers. ` +
     `Where many channels crowd a trope, say that.\n` +
-    `4. What the winning videos share: words that recur in their titles, their lengths, what their thumbnails show (from title_meaning and judgment_note only).\n` +
+    `4. What the winning videos share: words that recur in their titles, their lengths, what their thumbnails show (from title_meaning and judgment_note only). ` +
+    `Then, from the "script" entry cards.json carries for a model video whose captions were read: how those videos open (hook_type and the opening line's meaning), ` +
+    `by which second the premise is clear, when the unfair moment and the turn come, and what happens at the most replayed moments. Say how many videos each statement rests on.\n` +
     `5. What was dropped and why it matters: how many of the judged videos were re-uploads, recaps, fan works, photoreal originals or existing works caught by the check, per market.\n` +
     `6. Proposed tropes, each with its one-sentence description and its videos, for a person to accept into the vocabulary or reject.\n` +
-    `7. Limits: ${merged.unjudged_kept_videos} kept videos were not judged; judgments come from thumbnails and titles, not from watching; ` +
+    `7. Limits: ${merged.unjudged_kept_videos} kept videos were not judged; judgments come from thumbnails and titles; ` +
+    `a script read covers a copyable video's first ten minutes, its replay peaks and its ending, from captions that can mis-hear; ` +
     `the region setting is partial; and any trope with fewer than three videos is an example, not a measurement. Mark those rows in the tables.\n\n` +
     `Write plain declarative sentences. No sales language, no advice the numbers do not support, no recommendation to copy any specific video. ` +
     `Every claim carries its count.\n\n` +
@@ -332,7 +417,9 @@ const cardsPrompt =
   `${GOAL}\n\n` +
   `Write the show cards: for each trope this run found an original drawn video for, what the team needs to start a show of its own on that trope.\n\n` +
   `1. Read the section "Show cards" in ${rubric}, then ${judging}/cards.json, which holds each card's numbers. Do not edit that file. ` +
-  `Each card carries its trope, the trope's description, and its model videos with native titles, title meanings and notes.\n` +
+  `Each card carries its trope, the trope's description, and its model videos with native titles, title meanings and notes. ` +
+  `A model video whose captions were read also carries "script": its opening line, hook type, timings, beats and most replayed lines. ` +
+  `Write the hook and the episode_plan from those scripts, not from the titles.\n` +
   `2. Write ${judging}/renditions.json as {"cards": [...]}, one object per card, with exactly the fields that section names.\n` +
   `3. Run:\n   ${judgingTool} render-cards --out "${out}"\n` +
   `   It lists every problem. Fix renditions.json and run it again until it prints "valid": true. It writes ${out}/show_cards.md.\n\n` +
@@ -347,6 +434,10 @@ const CARDS_SCHEMA = {
   },
   required: ['path', 'valid', 'cards', 'measured'],
 }
+
+merged.copyable_yes = applied.copyable_yes
+merged.copyable_no = applied.copyable_no
+merged.copyable_unclear = applied.copyable_unclear
 
 phase('Gap read')
 const [gap, cards] = await parallel([
@@ -366,6 +457,7 @@ return {
   not_judged: merged.unjudged_kept_videos,
   copyable: { yes: merged.copyable_yes, no: merged.copyable_no, unclear: merged.copyable_unclear },
   existing_work_checks: checks,
+  script_reads: { read: applied.script_reads, left_out: applied.left_out, no_captions: merged.no_captions || [], held_back: applied.held_by_script_read },
   proposed_tropes: merged.proposed_tropes,
   gap_read: gap ? gap.path : null,
   show_cards: cards && cards.valid ? cards.path : null,

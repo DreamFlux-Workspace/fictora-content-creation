@@ -7,7 +7,8 @@ the same way:
 ``batches``     cut the top kept videos of each market into numbered thumbnail sheets plus a list per batch
 ``validate``    check one judged batch against the rubric's enums, the trope vocabulary and the batch's own ids
 ``candidates``  list a market's videos judged copyable, for the existing-work check
-``merge``       apply the existing-work checks and write ``<out>/judgments.csv`` for the traction report
+``merge``       apply the existing-work checks, and the script reads when there are any, and write
+                ``<out>/judgments.csv`` for the traction report
 ``cards``       gather the numbers behind each copyable trope into one show card per market and trope
 ``render-cards``  check the written renditions against the cards and write ``<out>/show_cards.md``
 
@@ -18,8 +19,10 @@ Files live under ``<out>/judging/``::
     batch_jp_01.judged.json  {"judgments": [{video_id, title_meaning, look, based_on, trope, trope_description?,
                              copyable, note?}]}, written by whoever judged the batch
     ip_check_jp.json         {"checks": [{video_id, existing_work, evidence}]}, written by the existing-work check
+    teardown.json            {"videos": [...]}, the valid script reads, written by ``youtube_trope_teardown.py collect``
     cards.json               {"cards": [...]}, the numbers per copyable trope, written by ``cards``
-    renditions.json          {"cards": [{market, trope, engine_beats, renditions, hook, title_pattern, avoid}]},
+    renditions.json          {"cards": [{market, trope, engine_beats, renditions, hook, title_pattern, avoid,
+                             episode_plan}]},
                              written by whoever turns each card's trope into stories of our own
 
 Run::
@@ -90,6 +93,8 @@ EXISTING_WORK = ("yes", "no", "unclear")
 
 CARDS_FILE = "cards.json"
 RENDITIONS_FILE = "renditions.json"
+SCRIPT_READS_FILE = "teardown.json"
+TAKES_PER_EPISODE = 4
 SHOW_CARDS_FILE = "show_cards.md"
 MEASURED_MIN = 3
 MODEL_VIDEOS_SHOWN = 3
@@ -328,11 +333,41 @@ def apply_ip_check(
     return row
 
 
+def load_script_reads(out: Path) -> dict[str, dict[str, Any]]:
+    """Video id to its script read. Empty until ``youtube_trope_teardown.py collect`` has run."""
+    path = judging_dir(out) / SCRIPT_READS_FILE
+    if not path.exists():
+        return {}
+    return {str(v["video_id"]): v for v in _read_json(path)["videos"]}
+
+
+def apply_script_read(
+    row: Mapping[str, str], read: Mapping[str, Any] | None
+) -> dict[str, str]:
+    """A copyable video is held as unclear when its own script names a published work or does not show the trope."""
+    row = dict(row)
+    if row["copyable"] != "yes" or read is None:
+        return row
+    if str(read.get("existing_work_named") or "").strip():
+        note = f"script read: the script names {read['existing_work_named'].strip()}."
+    elif read.get("trope_fits") == "no":
+        note = f"script read: the trope does not fit. {read.get('trope_note') or ''}".strip()
+    else:
+        return row
+    row["copyable"] = "unclear"
+    row["judgment_note"] = (
+        f"{row['judgment_note']} | {note}" if row["judgment_note"] else note
+    )
+    return row
+
+
 def merge(
     out: Path, vocabulary: Mapping[str, str], skip_ip_check: bool
 ) -> dict[str, Any]:
     """Validate every judged batch and existing-work check, then write judgments.csv and the proposed tropes."""
     batches = load_batches(out)
+    script_reads = load_script_reads(out)
+    held_by_script = []
     rows: list[dict[str, str]] = []
     proposed: dict[str, dict[str, Any]] = {}
     for market in dict.fromkeys(b.market for b in batches):
@@ -354,7 +389,10 @@ def merge(
                 )
             checks = {str(c["video_id"]): c for c in raw["checks"]}
         for judgment in judged:
-            row = apply_ip_check(judgment, checks.get(str(judgment["video_id"])))
+            checked = apply_ip_check(judgment, checks.get(str(judgment["video_id"])))
+            row = apply_script_read(checked, script_reads.get(checked["video_id"]))
+            if row["copyable"] != checked["copyable"]:
+                held_by_script.append(row["video_id"])
             rows.append(row)
             if row["trope"].startswith(NEW_TROPE_PREFIX) and row["copyable"] == "yes":
                 entry = proposed.setdefault(
@@ -376,6 +414,8 @@ def merge(
         "judged": len(rows),
         "copyable": {v: sum(1 for r in rows if r["copyable"] == v) for v in COPYABLE},
         "existing_work_check": "skipped" if skip_ip_check else "applied",
+        "script_reads": len(script_reads),
+        "held_by_script_read": held_by_script,
         "proposed_tropes": sorted(proposed),
         "unjudged_kept_videos": len(read_videos(out)) - len(rows),
     }
@@ -408,8 +448,11 @@ def _minutes(seconds: float) -> float:
     return round(seconds / 60, 1)
 
 
-def _model_video(row: Mapping[str, str]) -> dict[str, Any]:
+def _model_video(
+    row: Mapping[str, str], script_reads: Mapping[str, Mapping[str, Any]]
+) -> dict[str, Any]:
     return {
+        "script": script_reads.get(video_id_of(row)),
         "url": row["url"],
         "title": row["title"],
         "title_meaning": row["title_meaning"],
@@ -426,12 +469,14 @@ def build_cards(
     vocabulary: Mapping[str, str],
     lanes: Mapping[str, str],
     proposed: Mapping[str, Mapping[str, Any]],
+    script_reads: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """One show card per market and trope that has a copyable video, from the judged rows of videos.csv.
 
     A card is ``measured`` with three or more copyable videos on three or more channels; below that it is an
     ``example``. Measured cards come first, then the higher median views per month.
     """
+    script_reads = script_reads or {}
     copyable: dict[tuple[str, str], list[Mapping[str, str]]] = defaultdict(list)
     held: dict[tuple[str, str], list[Mapping[str, str]]] = defaultdict(list)
     for row in rows:
@@ -475,7 +520,9 @@ def build_cards(
                 else None,
                 "looks": dict(sorted(looks.items(), key=lambda kv: (-kv[1], kv[0]))),
                 "title_words": shared_title_words(videos),
-                "model_videos": [_model_video(r) for r in videos[:MODEL_VIDEOS_SHOWN]],
+                "model_videos": [
+                    _model_video(r, script_reads) for r in videos[:MODEL_VIDEOS_SHOWN]
+                ],
                 "held_back": [
                     {
                         "url": r["url"],
@@ -506,7 +553,9 @@ def write_cards(out: Path) -> dict[str, Any]:
         )
     proposed_path = judging_dir(out) / "proposed_tropes.json"
     proposed = _read_json(proposed_path) if proposed_path.exists() else {}
-    cards = build_cards(rows, load_vocabulary(), load_lanes(), proposed)
+    cards = build_cards(
+        rows, load_vocabulary(), load_lanes(), proposed, load_script_reads(out)
+    )
     path = judging_dir(out) / CARDS_FILE
     path.write_text(
         json.dumps({"cards": cards}, ensure_ascii=False, indent=1) + "\n",
@@ -592,7 +641,93 @@ def check_renditions(cards: Sequence[Mapping[str, Any]], raw: Any) -> list[str]:
             errors.append(
                 f"{name}: avoid must be a list of sentences (it may be empty)"
             )
+    read_cards = {
+        (c["market"], c["trope"])
+        for c in cards
+        if any(v.get("script") for v in c["model_videos"])
+    }
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        key = (row.get("market"), row.get("trope"))
+        plan = row.get("episode_plan")
+        if key not in read_cards:
+            if plan:
+                errors.append(
+                    f"{key[0]} / {key[1]}: episode_plan needs a script read, and this card has none"
+                )
+            continue
+        if (
+            not isinstance(plan, list)
+            or [t.get("take") if isinstance(t, dict) else None for t in plan]
+            != list(range(1, TAKES_PER_EPISODE + 1))
+            or not all(
+                _filled(t.get("does")) and _filled(t.get("evidence")) for t in plan
+            )
+        ):
+            errors.append(
+                f"{key[0]} / {key[1]}: episode_plan must be takes 1 to {TAKES_PER_EPISODE} in order, "
+                "each with does and evidence"
+            )
     return errors
+
+
+def _clock(seconds: Any) -> str:
+    if seconds is None:
+        return "not in the excerpt"
+    return f"{int(seconds) // 60}:{int(seconds) % 60:02d}"
+
+
+def _script_lines(card: Mapping[str, Any], story: Mapping[str, Any]) -> list[str]:
+    """What the card's model videos do on screen, and the episode plan drawn from it."""
+    read = [v for v in card["model_videos"] if v.get("script")]
+    if not read:
+        return []
+    lines = [
+        "",
+        "**What the model videos do.** Read from their captions: the first ten minutes, the most replayed "
+        "moments and the ending. Times are minutes and seconds from the start.",
+        "",
+        "| Video | Opens with | Hook | Premise clear by | Unfair moment | Turn | Voice | Characters a minute |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- |",
+    ]
+    for v in read:
+        s = v["script"]
+        opening = s["opening_line"]
+        lines.append(
+            f"| [{_cell(v['title_meaning'])}]({v['url']}) | {_cell(opening['native'])} ({_cell(opening['meaning'])}) | "
+            f"{s['hook_type']} | {_clock(s['premise_clear_by_s'])} | {_clock(s['unfair_moment_s'])} | "
+            f"{_clock(s['turn_s'])} | {s['voice']} | {s['chars_per_minute']:,} |"
+        )
+    peaks = [
+        (v, peak, line)
+        for v in read
+        for peak in v["script"]["peaks"]
+        for line in v["script"]["peak_lines"]
+        if line["start_s"] == peak["start_s"]
+    ]
+    if peaks:
+        lines += [
+            "",
+            "**Most replayed moments.** 1.0 is the video's most replayed stretch.",
+            "",
+        ]
+        lines += [
+            f"- {_clock(peak['start_s'])} of {_clock(v['script']['duration_s'])}, replay {peak['replay']}: "
+            f"{line['what_happens'].strip()} {line['native'].strip()} ({line['meaning'].strip()})"
+            for v, peak, line in peaks
+        ]
+    lines += [
+        "",
+        f"**Episode plan, {TAKES_PER_EPISODE} takes of 15 seconds.** A starter drawn from the videos above. "
+        "Their lines are evidence. Write new ones.",
+        "",
+        *(
+            f"{t['take']}. {t['does'].strip()} *Based on: {t['evidence'].strip()}*"
+            for t in story["episode_plan"]
+        ),
+    ]
+    return lines
 
 
 def _cell(text: Any) -> str:
@@ -689,6 +824,7 @@ def render_show_cards(
                 for v in card["model_videos"]
             ),
         ]
+        lines += _script_lines(card, story)
         if story["avoid"]:
             lines += [
                 "",
