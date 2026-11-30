@@ -493,6 +493,142 @@ def test_every_shipped_trope_names_a_posting_lane() -> None:
     assert all(judging.load_lanes().values())
 
 
+def _script_read(video_id: str, **overrides: Any) -> dict[str, Any]:
+    base = {
+        "video_id": video_id,
+        "duration_s": 600,
+        "chars_per_minute": 300,
+        "peaks": [{"start_s": 400, "end_s": 406, "replay": 1.0, "at_pct": 67}],
+        "opening_line": {"at_s": 0, "native": "古いんだよ", "meaning": "That is old."},
+        "hook_type": "insult-or-threat",
+        "premise_clear_by_s": 20,
+        "unfair_moment_s": 5,
+        "turn_s": None,
+        "beats": [],
+        "peak_lines": [
+            {
+                "start_s": 400,
+                "native": "切り替えます",
+                "meaning": "We switch.",
+                "what_happens": "The turn lands.",
+            }
+        ],
+        "voice": "dialogue",
+        "trope_fits": "yes",
+        "trope_note": "",
+        "existing_work_named": "",
+    }
+    return {**base, **overrides}
+
+
+def _write_script_reads(out: Path, reads: list[dict[str, Any]]) -> None:
+    (out / "judging" / "teardown.json").write_text(
+        json.dumps({"videos": reads}), encoding="utf-8"
+    )
+
+
+@pytest.mark.parametrize(
+    ("read", "copyable", "note"),
+    [
+        (_script_read("a"), "yes", ""),
+        (
+            _script_read("a", existing_work_named="追放の賢者"),
+            "unclear",
+            "script read: the script names 追放の賢者.",
+        ),
+        (
+            _script_read("a", trope_fits="no", trope_note="It is a cooking show."),
+            "unclear",
+            "script read: the trope does not fit. It is a cooking show.",
+        ),
+        (_script_read("a", trope_fits="partly", trope_note="Half."), "yes", ""),
+    ],
+    ids=["script agrees", "names a work", "trope does not fit", "partly fits"],
+)
+def test_a_script_read_holds_back_a_video_its_own_script_contradicts(
+    tmp_path: Path, read: dict[str, Any], copyable: str, note: str
+) -> None:
+    _write_run(tmp_path, [_row("jp", "a"), _row("jp", "b")])
+    _write_judged(tmp_path, "jp_01", [_judgment("a"), _judgment("b")])
+    _write_script_reads(tmp_path, [read])
+
+    summary = judging.merge(tmp_path, VOCABULARY, skip_ip_check=True)
+
+    with (tmp_path / "judgments.csv").open(encoding="utf-8", newline="") as fh:
+        merged = {r["video_id"]: r for r in csv.DictReader(fh)}
+    assert (merged["a"]["copyable"], merged["a"]["judgment_note"]) == (copyable, note)
+    assert merged["b"]["copyable"] == "yes"
+    assert summary["script_reads"] == 1
+    assert summary["held_by_script_read"] == (["a"] if copyable == "unclear" else [])
+
+
+def test_a_card_with_a_script_read_needs_an_episode_plan_of_four_takes() -> None:
+    cards = judging.build_cards(
+        [_card_row("jp", "a", "c1", 100)], VOCABULARY, {}, {}, {"a": _script_read("a")}
+    )
+    plan = [{"take": n, "does": "d", "evidence": "e"} for n in (1, 2, 3, 4)]
+
+    def errors(**overrides: Any) -> list[str]:
+        return judging.check_renditions(
+            cards, {"cards": [_rendition("jp", "exiled healer", **overrides)]}
+        )
+
+    assert errors(episode_plan=plan) == []
+    assert any("episode_plan must be takes 1 to 4" in e for e in errors())
+    assert any(
+        "episode_plan must be takes 1 to 4" in e for e in errors(episode_plan=plan[:3])
+    )
+    assert any(
+        "episode_plan must be takes 1 to 4" in e
+        for e in errors(episode_plan=[{**t, "evidence": " "} for t in plan])
+    )
+
+
+def test_a_card_without_a_script_read_takes_no_episode_plan() -> None:
+    cards = _cards([_card_row("jp", "a", "c1", 100)])
+    plan = [{"take": n, "does": "d", "evidence": "e"} for n in (1, 2, 3, 4)]
+
+    errors = judging.check_renditions(
+        cards, {"cards": [_rendition("jp", "exiled healer", episode_plan=plan)]}
+    )
+
+    assert any("episode_plan needs a script read" in e for e in errors)
+
+
+def test_a_show_card_shows_what_the_model_video_does_and_the_episode_plan() -> None:
+    cards = judging.build_cards(
+        [_card_row("jp", "a", "c1", 100)], VOCABULARY, {}, {}, {"a": _script_read("a")}
+    )
+    plan = [
+        {"take": n, "does": f"take {n} does this.", "evidence": f"video a at 0:0{n}"}
+        for n in (1, 2, 3, 4)
+    ]
+
+    page = judging.render_show_cards(
+        cards, [_rendition("jp", "exiled healer", episode_plan=plan)], "2026-11-30"
+    )
+
+    assert (
+        "| [meaning of a](https://www.youtube.com/watch?v=a) | 古いんだよ (That is old.) | "
+        "insult-or-threat | 0:20 | 0:05 | not in the excerpt | dialogue | 300 |" in page
+    )
+    assert (
+        "- 6:40 of 10:00, replay 1.0: The turn lands. 切り替えます (We switch.)" in page
+    )
+    assert "1. take 1 does this. *Based on: video a at 0:01*" in page
+    assert page.index("Episode plan, 4 takes") < page.index("**Start it.**")
+
+
+def test_a_show_card_without_a_script_read_has_no_episode_plan() -> None:
+    cards = _cards([_card_row("jp", "a", "c1", 100)])
+
+    page = judging.render_show_cards(
+        cards, [_rendition("jp", "exiled healer")], "2026-11-30"
+    )
+
+    assert "Episode plan" not in page and "What the model videos do" not in page
+
+
 def test_the_merged_file_has_exactly_the_columns_the_traction_report_reads() -> None:
     assert judging.JUDGMENTS_COLUMNS == ["video_id", *ynt.JUDGMENT_COLUMNS]
     assert judging.JUDGING_DIR and ynt.JUDGMENTS_FILE == "judgments.csv"

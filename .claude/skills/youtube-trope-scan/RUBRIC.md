@@ -58,6 +58,32 @@ Propose `new: <name>` only when no entry fits and you can state the engine in on
 
 Every `yes` is checked once more before it counts, by a search for a published manga, light novel, web novel, webtoon or anime with the same title or the same distinctive premise. The check writes `yes`, `no` or `unclear` with the evidence it found. Only `no` leaves the video copyable. Default to `unclear` when the search is thin.
 
+## Script read
+
+The judges never open a video. After the first merge, each copyable video's own captions are fetched, and you read them. `judging/teardown/<video_id>.json` holds an excerpt of the transcript with times (`lines`), the stretches the excerpt covers (`windows`), the most replayed stretches (`peaks`) and the chapters. The excerpt is the first ten minutes, a window around each peak and the last two minutes.
+
+Write one `judging/teardown/<video_id>.read.json` per video.
+
+| Field | What to write |
+| --- | --- |
+| `video_id` | Copied from the source file. |
+| `opening_line` | `{at_s, native, meaning}`: the first line spoken, copied from `lines` exactly, the second it starts, and what it means in plain English. |
+| `hook_type` | `payoff-first` (opens on the climax or its line, then goes back), `insult-or-threat` (opens on someone belittling or threatening the lead), `question` (opens by posing the mystery), `premise-narration` (a narrator states the setup), `mid-scene` (an ordinary scene with no hook device), `other`. |
+| `premise_clear_by_s` | The second by which a viewer knows who the lead is and what is unfair or at stake. |
+| `unfair_moment_s` | The second the wrong is done to the lead. `null` when the excerpt does not show it. |
+| `turn_s` | The second the tables turn. `null` when the excerpt does not show it. |
+| `beats` | 4 to 8 objects `{at_s, beat}` in time order, each a plain sentence, each inside a window. |
+| `peak_lines` | One object per entry in `peaks`: `{start_s, native, meaning, what_happens}`. `native` is a line spoken at that peak, copied from `lines`. |
+| `voice` | `narrator`, `dialogue` or `mixed`. |
+| `trope_fits` | `yes`, `partly` or `no`: does the script show the trope the judge named from the title? Add `trope_note` unless it is `yes`. |
+| `existing_work_named` | The published work the script or its credits name as the source. An empty string when there is none. |
+
+Copy every `native` line from `lines`. The validator checks each one against the transcript and refuses a line that is not there. Auto captions drop punctuation and mis-hear names, so quote what is written, not what was meant.
+
+A time is evidence. Write `null` before you guess one. In a compilation of several stories, read the first story and say so in the first beat.
+
+A video whose script names a published work, or whose `trope_fits` is `no`, is held back as `unclear` at the next merge.
+
 ## Show cards
 
 After the merge, every trope with a copyable video gets a show card. `judging/cards.json` holds each card's numbers and its model videos. You write the story half: one object per card in `judging/renditions.json`, as `{"cards": [...]}`.
@@ -70,6 +96,9 @@ After the merge, every trope with a copyable video gets a show card. `judging/ca
 | `hook` | The first three seconds, as one image or one spoken line, by the runbook's hook rule (`docs/content-ops/runbook.md`, "The hook: the first three seconds"). |
 | `title_pattern` | `{native, meaning}`. `native` is a title skeleton in the market's language built from the words the model titles share, with the story's own parts as slots in angle brackets. `meaning` says it in English. |
 | `avoid` | What belongs to one model video, or to a work its existing-work note names, and must not be reused: a named item, a job paired with its device, a signature scene. An empty list when nothing is that specific. |
+| `episode_plan` | Only when a model video on the card has a `script`. Takes 1 to 4 in order, each `{take, does, evidence}`. `does` says what that 15-second take must do in an episode of our own, in one or two sentences, with three spoken lines at most. `evidence` names the model-video fact it rests on, with the time: "2 of 3 open on the insult at 0:00". |
+
+When a card's model videos have a `script`, write the `hook` and the `episode_plan` from the scripts, not from the titles. The quoted lines are evidence of what works. Never carry one into `hook`, `does` or a rendition.
 
 A rendition keeps the engine and changes everything else: the world, the lead's job, the object the turn hangs on, the stakes. None of the three worlds may be a model video's world, and no rendition uses a real person, an existing character or a title from the card. Write for the card's market, in English.
 
