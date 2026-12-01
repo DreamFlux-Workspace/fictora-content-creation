@@ -1074,6 +1074,7 @@ JUDGMENT_COLUMNS = [
     "based_on",
     "trope",
     "copyable",
+    "not_cleared_because",
     "judgment_note",
 ]
 JUDGMENTS_FILE = "judgments.csv"
@@ -1384,7 +1385,7 @@ def render_report(
             tropes = trope_rollup(r.kept, judgments, list(m.tags))
             lines += [
                 "",
-                "### Copyable tropes",
+                "### Tropes cleared to adapt",
                 "",
                 f"Judged {len(judged)} of {len(r.kept)} kept videos; {sum(g.uploads for g in tropes)} are drawn-look "
                 "originals with a trope that can be rebuilt in a world of our own. `look`, `based_on` and `trope` "
