@@ -6,7 +6,7 @@ the same way:
 
 ``batches``     cut the top kept videos of each market into numbered thumbnail sheets plus a list per batch
 ``validate``    check one judged batch against the rubric's enums, the trope vocabulary and the batch's own ids
-``candidates``  list a market's videos judged copyable, for the existing-work check
+``candidates``  list a market's videos judged copyable, with their own description and tags, for the existing-work check
 ``merge``       apply the existing-work checks, and the script reads when there are any, and write
                 ``<out>/judgments.csv`` for the traction report
 ``cards``       gather the numbers behind each copyable trope into one show card per market and trope
@@ -18,7 +18,8 @@ Files live under ``<out>/judging/``::
     batch_jp_01.jpg          the thumbnail sheet
     batch_jp_01.judged.json  {"judgments": [{video_id, title_meaning, look, based_on, trope, trope_description?,
                              copyable, note?}]}, written by whoever judged the batch
-    ip_check_jp.json         {"checks": [{video_id, existing_work, evidence}]}, written by the existing-work check
+    ip_check_jp.json         {"checks": [{video_id, description_says, description_quote?, existing_work, evidence,
+                             unclear_why?, work?}]}, written by the existing-work check
     teardown.json            {"videos": [...]}, the valid script reads, written by ``youtube_trope_teardown.py collect``
     cards.json               {"cards": [...]}, the numbers per copyable trope, written by ``cards``
     renditions.json          {"cards": [{market, trope, engine_beats, renditions, hook, title_pattern, avoid,
@@ -53,6 +54,8 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+from scripts.youtube_trope_teardown import letters
 
 VOCABULARY_FILE = Path(__file__).with_name("youtube_trope_vocabulary.json")
 JUDGING_DIR = "judging"
@@ -93,6 +96,14 @@ COPYABLE = ("yes", "no", "unclear")
 EXISTING_WORK = ("yes", "no", "unclear")
 #: Why the existing-work check could not clear a video (``existing_work`` "unclear").
 UNCLEAR_WHY = ("close_work", "nothing_found", "no_search")
+#: What the video's own description and tags say about where its story comes from. Every value but ``silent``
+#: needs a ``description_quote`` copied from them.
+DESCRIPTION_SAYS = {
+    "names_source": "names where the story comes from: a published work, a broadcast or radio show, another "
+    "creator, or that the video is a retelling",
+    "own_work": "says the channel made the story itself and names no source",
+    "silent": "says nothing about where the story comes from, or is empty",
+}
 #: Every reason a video judged copyable is not cleared to adapt, in plain words. ``{work}`` is the published work named.
 NOT_CLEARED_REASONS = {
     "close_work": "a published work has a close premise ({work})",
@@ -290,7 +301,52 @@ def load_judged(
     return [dict(row) for row in judged["judgments"]]
 
 
-def check_ip_checks(candidates: Sequence[str], raw: Any) -> list[str]:
+def own_words(out: Path, video_id: str) -> dict[str, Any]:
+    """The video's own description and tags, from the scan's cache; empty when the scan cached neither."""
+    path = out / "raw" / "videos" / f"{video_id}.json"
+    info = _read_json(path) if path.exists() else {}
+    return {
+        "description": str(info.get("description") or ""),
+        "tags": [str(tag) for tag in info.get("tags") or []],
+    }
+
+
+def _description_errors(
+    row: Mapping[str, Any], words: Mapping[str, Any] | None
+) -> list[str]:
+    vid, says = row.get("video_id"), row.get("description_says")
+    if says not in DESCRIPTION_SAYS:
+        return [
+            f"{vid}: description_says {says!r} is not one of "
+            + "; ".join(f"{name} ({means})" for name, means in DESCRIPTION_SAYS.items())
+        ]
+    errors = []
+    if says == "names_source" and not (
+        row.get("existing_work") == "yes"
+        or (
+            row.get("existing_work") == "unclear"
+            and row.get("unclear_why") == "close_work"
+        )
+    ):
+        errors.append(
+            f"{vid}: the description names a source, so existing_work is yes, "
+            "or unclear with unclear_why close_work and the source in work"
+        )
+    if says != "silent" and words is not None:
+        quote = letters(str(row.get("description_quote") or ""))
+        tags = {letters(tag) for tag in words["tags"]}
+        if not quote or (
+            quote not in letters(words["description"]) and quote not in tags
+        ):
+            errors.append(
+                f"{vid}: description_says {says} needs description_quote, words copied from the "
+                "video's description or one of its tags"
+            )
+    return errors
+
+
+def check_ip_checks(candidates: Mapping[str, Mapping[str, Any]], raw: Any) -> list[str]:
+    """Every way ``raw`` breaks the contract; ``candidates`` maps each copyable video to its ``own_words``."""
     rows = raw.get("checks") if isinstance(raw, dict) else None
     if not isinstance(rows, list):
         return ['the file must be an object with a "checks" list']
@@ -328,6 +384,8 @@ def check_ip_checks(candidates: Sequence[str], raw: Any) -> list[str]:
             errors.append(
                 f"{row.get('video_id')}: unclear_why close_work needs the work's name in work"
             )
+        if isinstance(row, dict):
+            errors += _description_errors(row, candidates.get(str(row.get("video_id"))))
     return errors
 
 
@@ -369,6 +427,8 @@ def apply_ip_check(
         return row
     verdict = check["existing_work"]
     note = f"existing-work check: {verdict}. {check['evidence']}".strip()
+    if check.get("description_quote"):
+        note += f' The description says: "{check["description_quote"]}".'
     row["judgment_note"] = (
         f"{row['judgment_note']} | {note}" if row["judgment_note"] else note
     )
@@ -440,6 +500,7 @@ def merge(
     held_by_script = []
     rows: list[dict[str, str]] = []
     proposed: dict[str, dict[str, Any]] = {}
+    description_read = dict.fromkeys(DESCRIPTION_SAYS, 0)
     for market in dict.fromkeys(b.market for b in batches):
         judged = [
             j
@@ -447,7 +508,11 @@ def merge(
             if b.market == market
             for j in load_judged(out, b, vocabulary)
         ]
-        candidates = [str(j["video_id"]) for j in judged if j["copyable"] == "yes"]
+        candidates = {
+            str(j["video_id"]): own_words(out, str(j["video_id"]))
+            for j in judged
+            if j["copyable"] == "yes"
+        }
         checks: dict[str, Mapping[str, Any]] = {}
         if not skip_ip_check and candidates:
             path = judging_dir(out) / f"ip_check_{market}.json"
@@ -458,6 +523,8 @@ def merge(
                     f"{path} is invalid:\n" + "\n".join(f"  {e}" for e in errors)
                 )
             checks = {str(c["video_id"]): c for c in raw["checks"]}
+            for check in checks.values():
+                description_read[check["description_says"]] += 1
         for judgment in judged:
             checked = apply_ip_check(judgment, checks.get(str(judgment["video_id"])))
             row = apply_script_read(checked, script_reads.get(checked["video_id"]))
@@ -484,6 +551,7 @@ def merge(
         "judged": len(rows),
         "copyable": {v: sum(1 for r in rows if r["copyable"] == v) for v in COPYABLE},
         "existing_work_check": "skipped" if skip_ip_check else "applied",
+        "description_read": description_read,
         "script_reads": len(script_reads),
         "held_by_script_read": held_by_script,
         "proposed_tropes": sorted(proposed),
@@ -1159,6 +1227,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                         **by_id[str(j["video_id"])],
                         "title_meaning": j.get("title_meaning"),
                         "trope": j.get("trope"),
+                        **own_words(args.out, str(j["video_id"])),
                     }
                     for j in judged
                     if j["copyable"] == "yes"

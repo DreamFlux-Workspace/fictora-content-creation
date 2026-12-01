@@ -156,7 +156,8 @@ def plan_windows(
     return windows
 
 
-def _letters(text: str) -> str:
+def letters(text: str) -> str:
+    """Only the letters and digits, width and case folded: how a quote is matched to the text it copies."""
     return "".join(
         ch for ch in unicodedata.normalize("NFKC", text).casefold() if ch.isalnum()
     )
@@ -170,7 +171,7 @@ def build_source(
     lines = parse_json3(captions)
     peaks = find_peaks(info.get("heatmap") or [], duration)
     windows = plan_windows(duration, peaks)
-    spoken = sum(len(_letters(line["text"])) for line in lines)
+    spoken = sum(len(letters(line["text"])) for line in lines)
     return {
         "video_id": video_id_of(row["url"]),
         "market": row["market"],
@@ -341,7 +342,7 @@ def check_read(source: Mapping[str, Any], read: Any) -> list[str]:
         return ["the file must be an object"]
     errors = []
     duration = source["duration_s"]
-    transcript = _letters(" ".join(line["text"] for line in source["lines"]))
+    transcript = letters(" ".join(line["text"] for line in source["lines"]))
 
     def quoted(where: str, entry: Any) -> None:
         if (
@@ -350,7 +351,7 @@ def check_read(source: Mapping[str, Any], read: Any) -> list[str]:
             or not _filled(entry.get("meaning"))
         ):
             errors.append(f"{where} needs native and meaning")
-        elif _letters(entry["native"]) not in transcript:
+        elif letters(entry["native"]) not in transcript:
             errors.append(
                 f"{where}: the native line is not in the transcript; copy it from `lines` exactly"
             )
