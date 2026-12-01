@@ -63,6 +63,7 @@ JUDGMENTS_COLUMNS = [
     "based_on",
     "trope",
     "copyable",
+    "not_cleared_because",
     "judgment_note",
 ]
 NEW_TROPE_PREFIX = "new: "
@@ -90,6 +91,16 @@ BASED_ON = (
 )
 COPYABLE = ("yes", "no", "unclear")
 EXISTING_WORK = ("yes", "no", "unclear")
+#: Why the existing-work check could not clear a video (``existing_work`` "unclear").
+UNCLEAR_WHY = ("close_work", "nothing_found", "no_search")
+#: Every reason a video judged copyable is not cleared to adapt, in plain words. ``{work}`` is the published work named.
+NOT_CLEARED_REASONS = {
+    "close_work": "a published work has a close premise ({work})",
+    "nothing_found": "the search found no source either way",
+    "no_search": "the search could not run",
+    "script_names_work": "its own script names a published work ({work})",
+    "script_off_trope": "its script does not tell this trope",
+}
 
 CARDS_FILE = "cards.json"
 RENDITIONS_FILE = "renditions.json"
@@ -303,7 +314,41 @@ def check_ip_checks(candidates: Sequence[str], raw: Any) -> list[str]:
             )
         elif not str(row.get("evidence") or "").strip():
             errors.append(f"{row.get('video_id')}: evidence is empty")
+        elif (
+            row["existing_work"] == "unclear"
+            and row.get("unclear_why") not in UNCLEAR_WHY
+        ):
+            errors.append(
+                f"{row.get('video_id')}: existing_work unclear needs unclear_why, one of {', '.join(UNCLEAR_WHY)}"
+            )
+        elif (
+            row.get("unclear_why") == "close_work"
+            and not str(row.get("work") or "").strip()
+        ):
+            errors.append(
+                f"{row.get('video_id')}: unclear_why close_work needs the work's name in work"
+            )
     return errors
+
+
+def _because(code: str, work: str = "") -> str:
+    """One ``not_cleared_because`` entry: the reason's code, and the work it names after ``=``."""
+    work = " ".join(work.replace(";", ",").split())
+    return f"{code}={work}" if work else code
+
+
+def not_cleared_reasons(value: str) -> list[str]:
+    """A ``not_cleared_because`` cell in plain words, one per reason."""
+    words = []
+    for entry in filter(None, (part.strip() for part in value.split(";"))):
+        code, _, work = entry.partition("=")
+        template = NOT_CLEARED_REASONS.get(code, code)
+        words.append(
+            template.format(work=work or "not named")
+            if "{work}" in template
+            else template
+        )
+    return words
 
 
 def apply_ip_check(
@@ -317,6 +362,7 @@ def apply_ip_check(
         "based_on": str(judgment["based_on"]),
         "trope": str(judgment.get("trope") or ""),
         "copyable": str(judgment["copyable"]),
+        "not_cleared_because": "",
         "judgment_note": str(judgment.get("note") or ""),
     }
     if row["copyable"] != "yes" or check is None:
@@ -330,6 +376,10 @@ def apply_ip_check(
         row.update(copyable="no", based_on="recap")
     elif verdict == "unclear":
         row["copyable"] = "unclear"
+        row["not_cleared_because"] = _because(
+            str(check.get("unclear_why") or "nothing_found"),
+            str(check.get("work") or ""),
+        )
     return row
 
 
@@ -344,20 +394,40 @@ def load_script_reads(out: Path) -> dict[str, dict[str, Any]]:
 def apply_script_read(
     row: Mapping[str, str], read: Mapping[str, Any] | None
 ) -> dict[str, str]:
-    """A copyable video is held as unclear when its own script names a published work or does not show the trope."""
+    """A copyable video is not cleared when its own script names a published work or does not show the trope.
+
+    Both reasons are kept when both hold, and a video the existing-work check already left uncleared keeps its
+    reason and gains these.
+    """
     row = dict(row)
-    if row["copyable"] != "yes" or read is None:
+    if row["copyable"] not in ("yes", "unclear") or read is None:
         return row
-    if str(read.get("existing_work_named") or "").strip():
-        note = f"script read: the script names {read['existing_work_named'].strip()}."
-    elif read.get("trope_fits") == "no":
-        note = f"script read: the trope does not fit. {read.get('trope_note') or ''}".strip()
-    else:
+    named = str(read.get("existing_work_named") or "").strip()
+    found = []
+    if named:
+        found.append(
+            (
+                _because("script_names_work", named),
+                f"script read: the script names {named}.",
+            )
+        )
+    if read.get("trope_fits") == "no":
+        found.append(
+            (
+                "script_off_trope",
+                f"script read: the trope does not fit. {read.get('trope_note') or ''}".strip(),
+            )
+        )
+    if not found:
         return row
     row["copyable"] = "unclear"
-    row["judgment_note"] = (
-        f"{row['judgment_note']} | {note}" if row["judgment_note"] else note
+    row["not_cleared_because"] = "; ".join(
+        filter(None, [row.get("not_cleared_because", ""), *(f[0] for f in found)])
     )
+    for _code, note in found:
+        row["judgment_note"] = (
+            f"{row['judgment_note']} | {note}" if row["judgment_note"] else note
+        )
     return row
 
 
@@ -464,6 +534,65 @@ def _model_video(
     }
 
 
+def _not_cleared(rows: Sequence[Mapping[str, str]]) -> dict[str, Any]:
+    """The videos of one trope that were not cleared to adapt, and how many fall under each reason."""
+    videos = [
+        {
+            "url": r["url"],
+            "title_meaning": r["title_meaning"],
+            "views_per_month": round(float(r["views_per_month"])),
+            "because": not_cleared_reasons(r.get("not_cleared_because") or "")
+            or ["no reason was recorded"],
+        }
+        for r in sorted(rows, key=lambda r: -float(r["views_per_month"]))
+    ]
+    reasons: dict[str, int] = defaultdict(int)
+    for video in videos:
+        for reason in video["because"]:
+            reasons[reason] += 1
+    return {
+        "videos": videos,
+        "reasons": [
+            {"reason": r, "videos": n}
+            for r, n in sorted(reasons.items(), key=lambda kv: (-kv[1], kv[0]))
+        ],
+    }
+
+
+def not_cleared_tropes(rows: Sequence[Mapping[str, str]]) -> list[dict[str, Any]]:
+    """Per market and trope with no cleared video, the videos that were not cleared and why.
+
+    These tropes get no show card, so this is the only place their numbers and reasons are kept.
+    Their views are left out of the demand numbers until a video is cleared.
+    """
+    cleared = {
+        (r["market"], r["trope"])
+        for r in rows
+        if r.get("trope") and r.get("copyable") == "yes"
+    }
+    held: dict[tuple[str, str], list[Mapping[str, str]]] = defaultdict(list)
+    for row in rows:
+        key = (row["market"], row.get("trope") or "")
+        if key[1] and row.get("copyable") == "unclear" and key not in cleared:
+            held[key].append(row)
+    entries = [
+        {
+            "market": market,
+            "trope": trope,
+            "channels": len({_channel_of(r) for r in videos}),
+            "median_views_per_month": round(
+                statistics.median(float(r["views_per_month"]) for r in videos)
+            ),
+            **_not_cleared(videos),
+        }
+        for (market, trope), videos in held.items()
+    ]
+    return sorted(
+        entries,
+        key=lambda e: (e["market"], -len(e["videos"]), -e["median_views_per_month"]),
+    )
+
+
 def build_cards(
     rows: Sequence[Mapping[str, str]],
     vocabulary: Mapping[str, str],
@@ -523,15 +652,7 @@ def build_cards(
                 "model_videos": [
                     _model_video(r, script_reads) for r in videos[:MODEL_VIDEOS_SHOWN]
                 ],
-                "held_back": [
-                    {
-                        "url": r["url"],
-                        "title_meaning": r["title_meaning"],
-                        "views_per_month": round(float(r["views_per_month"])),
-                        "note": r["judgment_note"],
-                    }
-                    for r in held.get((market, trope), [])
-                ],
+                "not_cleared": _not_cleared(held.get((market, trope), [])),
             }
         )
     return sorted(
@@ -558,7 +679,12 @@ def write_cards(out: Path) -> dict[str, Any]:
     )
     path = judging_dir(out) / CARDS_FILE
     path.write_text(
-        json.dumps({"cards": cards}, ensure_ascii=False, indent=1) + "\n",
+        json.dumps(
+            {"cards": cards, "not_cleared_tropes": not_cleared_tropes(rows)},
+            ensure_ascii=False,
+            indent=1,
+        )
+        + "\n",
         encoding="utf-8",
     )
     return {
@@ -738,10 +864,17 @@ def _count(n: int, noun: str) -> str:
     return f"{n:,} {noun}{'' if n == 1 else 's'}"
 
 
+def _reason_counts(not_cleared: Mapping[str, Any]) -> str:
+    return "; ".join(
+        f"{_count(r['videos'], 'video')}: {r['reason']}" for r in not_cleared["reasons"]
+    )
+
+
 def render_show_cards(
     cards: Sequence[Mapping[str, Any]],
     renditions: Sequence[Mapping[str, Any]],
     as_of: str,
+    not_cleared_tropes: Sequence[Mapping[str, Any]] = (),
 ) -> str:
     """The show cards as Markdown: the numbers from ``cards``, the story starters from ``renditions``."""
     written = {(r["market"], r["trope"]): r for r in renditions}
@@ -752,7 +885,11 @@ def render_show_cards(
         "The numbers come from `videos.csv`. The engine beats, renditions, opening and title pattern were "
         "written from titles and thumbnails, not from watching.",
         "",
-        f"A **measured** card has {MEASURED_MIN} or more copyable videos on {MEASURED_MIN} or more channels. "
+        "A video is **cleared to adapt** when it is an original drawn story and a web search found no published "
+        "work behind it. A video the search could not clear, or whose own script names a published work, is "
+        "**not cleared**: its views are left out of the demand numbers, and each one says why.",
+        "",
+        f"A **measured** card has {MEASURED_MIN} or more cleared videos on {MEASURED_MIN} or more channels. "
         "An **example** card has fewer and is not evidence of demand.",
         "",
         "A rendition is a starter. Pick one, rewrite it in your own words, then start the show with the command "
@@ -766,7 +903,7 @@ def render_show_cards(
             "",
             f"## {card['market'].upper()}: {card['trope'].removeprefix(NEW_TROPE_PREFIX)}",
             "",
-            f"**{card['evidence'].capitalize()}.** {_count(card['videos'], 'copyable video')} on "
+            f"**{card['evidence'].capitalize()}.** {_count(card['videos'], 'cleared video')} on "
             f"{_count(card['channels'], 'channel')}."
             + (
                 " This trope is not in the vocabulary yet."
@@ -832,12 +969,18 @@ def render_show_cards(
                 "",
                 *(f"- {a.strip()}" for a in story["avoid"]),
             ]
-        if card["held_back"]:
-            rates = ", ".join(f"{h['views_per_month']:,}" for h in card["held_back"])
+        held = card["not_cleared"]
+        if held["videos"]:
             lines += [
                 "",
-                f"**Held back.** {_count(len(card['held_back']), 'more video')} of this trope did not clear the "
-                f"existing-work check ({rates} views a month). They are not counted above.",
+                f"**Not cleared.** {_count(len(held['videos']), 'more video')} of this trope are left out of the "
+                f"numbers above. Why: {_reason_counts(held)}.",
+                "",
+                *(
+                    f"- [{_cell(v['title_meaning'])}]({v['url']}), {v['views_per_month']:,} a month: "
+                    f"{'; '.join(v['because'])}."
+                    for v in held["videos"]
+                ),
             ]
         lines += [
             "",
@@ -848,11 +991,29 @@ def render_show_cards(
             f"--language {card['language']} --delivery-format landscape",
             "```",
         ]
+    if not_cleared_tropes:
+        lines += [
+            "",
+            "## Tropes with no cleared video",
+            "",
+            "These tropes have views, but no video of theirs was cleared to adapt, so they get no card and their "
+            "views are not counted as demand. Each line says why its videos were not cleared. A video can have "
+            "more than one reason.",
+            "",
+            "| Market | Trope | Videos | Channels | Median views a month | Why not cleared |",
+            "| --- | --- | --- | --- | --- | --- |",
+            *(
+                f"| {e['market'].upper()} | {_cell(e['trope'].removeprefix(NEW_TROPE_PREFIX))} | {len(e['videos'])} | "
+                f"{e['channels']} | {e['median_views_per_month']:,} | {_cell(_reason_counts(e))} |"
+                for e in not_cleared_tropes
+            ),
+        ]
     return "\n".join(lines) + "\n"
 
 
 def write_show_cards(out: Path) -> dict[str, Any]:
-    cards = _read_json(judging_dir(out) / CARDS_FILE)["cards"]
+    gathered = _read_json(judging_dir(out) / CARDS_FILE)
+    cards = gathered["cards"]
     path = judging_dir(out) / RENDITIONS_FILE
     raw = _read_json(path)
     errors = check_renditions(cards, raw)
@@ -860,7 +1021,12 @@ def write_show_cards(out: Path) -> dict[str, Any]:
         raise SystemExit(f"{path} is invalid:\n" + "\n".join(f"  {e}" for e in errors))
     as_of = str(_read_json(out / "run.json")["as_of"])[:10]
     target = out / SHOW_CARDS_FILE
-    target.write_text(render_show_cards(cards, raw["cards"], as_of), encoding="utf-8")
+    target.write_text(
+        render_show_cards(
+            cards, raw["cards"], as_of, gathered.get("not_cleared_tropes", [])
+        ),
+        encoding="utf-8",
+    )
     return {"show_cards": str(target), "valid": True, "cards": len(cards)}
 
 

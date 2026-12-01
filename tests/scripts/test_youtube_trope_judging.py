@@ -195,6 +195,8 @@ def test_merge_keeps_a_video_copyable_only_when_the_existing_work_check_clears_i
                 "video_id": "murky",
                 "existing_work": "unclear",
                 "evidence": "a similar title exists",
+                "unclear_why": "close_work",
+                "work": "the Kakuyomu novel Cursed Inn",
             },
         ],
     )
@@ -207,6 +209,11 @@ def test_merge_keeps_a_video_copyable_only_when_the_existing_work_check_clears_i
     assert (rows["taken"]["copyable"], rows["taken"]["based_on"]) == ("no", "recap")
     assert "serialized on Kakuyomu" in rows["taken"]["judgment_note"]
     assert rows["murky"]["copyable"] == "unclear"
+    assert (
+        rows["murky"]["not_cleared_because"]
+        == "close_work=the Kakuyomu novel Cursed Inn"
+    )
+    assert rows["clear"]["not_cleared_because"] == ""
     assert rows["recap"]["copyable"] == "no"
     assert summary["copyable"] == {"yes": 1, "no": 2, "unclear": 1}
     assert summary["proposed_tropes"] == []
@@ -283,6 +290,7 @@ def _card_row(
         "based_on": "original",
         "trope": "exiled healer",
         "copyable": "yes",
+        "not_cleared_because": "",
         "judgment_note": "",
     }
     return {**base, **overrides}
@@ -315,7 +323,14 @@ def test_a_card_reads_demand_and_supply_from_the_copyable_videos_only() -> None:
             _card_row("jp", "a", "c1", 300, duration_s="1200"),
             _card_row("jp", "b", "c2", 100),
             _card_row("jp", "c", "c3", 200, subscribers="5000"),
-            _card_row("jp", "held", "c4", 9000, copyable="unclear"),
+            _card_row(
+                "jp",
+                "held",
+                "c4",
+                9000,
+                copyable="unclear",
+                not_cleared_because="nothing_found",
+            ),
             _card_row("jp", "re", "c5", 9000, copyable="no", based_on="reupload"),
         ]
     )
@@ -329,7 +344,10 @@ def test_a_card_reads_demand_and_supply_from_the_copyable_videos_only() -> None:
     assert (card["language"], card["lane"]) == ("ja", "power-fantasy")
     assert card["description"] == VOCABULARY["exiled healer"]
     assert [v["url"][-1] for v in card["model_videos"]] == ["a", "c", "b"]
-    assert [h["views_per_month"] for h in card["held_back"]] == [9000]
+    held = card["not_cleared"]
+    assert [(v["views_per_month"], v["because"]) for v in held["videos"]] == [
+        (9000, ["the search found no source either way"])
+    ]
     assert card["title_words"] == [{"word": "異世界漫画", "channels": 3}]
 
 
@@ -452,7 +470,8 @@ def test_show_cards_carry_the_numbers_the_starters_and_the_start_command(
     page = (tmp_path / "show_cards.md").read_text(encoding="utf-8")
     assert "Scan of 2026-11-30." in page
     assert "## JP: exiled healer" in page
-    assert "**Measured.** 3 copyable videos on 3 channels." in page
+    assert "**Measured.** 3 cleared videos on 3 channels." in page
+    assert "copyable" not in page.casefold() and "held back" not in page.casefold()
     assert (
         "| 200 | 10.0 min (10.0 to 10.0) | 1,000 | anime (3) | not set | ja |" in page
     )
@@ -641,3 +660,104 @@ def test_the_shipped_vocabulary_loads_with_a_description_for_every_trope() -> No
     assert all(
         name == name.strip() and description for name, description in vocabulary.items()
     )
+
+
+def test_an_unclear_check_must_say_why_and_name_a_close_work() -> None:
+    base = {
+        "video_id": "v",
+        "existing_work": "unclear",
+        "evidence": "searched the title",
+    }
+    assert judging.check_ip_checks(["v"], {"checks": [base]}) == [
+        "v: existing_work unclear needs unclear_why, one of close_work, nothing_found, no_search"
+    ]
+    assert judging.check_ip_checks(
+        ["v"], {"checks": [{**base, "unclear_why": "close_work"}]}
+    ) == ["v: unclear_why close_work needs the work's name in work"]
+    assert (
+        judging.check_ip_checks(
+            ["v"], {"checks": [{**base, "unclear_why": "nothing_found"}]}
+        )
+        == []
+    )
+
+
+def test_a_video_keeps_every_reason_it_was_not_cleared() -> None:
+    row = judging.apply_ip_check(
+        {
+            "video_id": "v",
+            "look": "anime",
+            "based_on": "original",
+            "trope": "exiled healer",
+            "copyable": "yes",
+        },
+        {
+            "existing_work": "unclear",
+            "evidence": "thin",
+            "unclear_why": "nothing_found",
+        },
+    )
+    row = judging.apply_script_read(
+        row, {"existing_work_named": "Healer; Reborn", "trope_fits": "no"}
+    )
+    assert row["copyable"] == "unclear"
+    assert judging.not_cleared_reasons(row["not_cleared_because"]) == [
+        "the search found no source either way",
+        "its own script names a published work (Healer, Reborn)",
+        "its script does not tell this trope",
+    ]
+
+
+def test_a_trope_with_no_cleared_video_is_listed_with_the_count_per_reason() -> None:
+    rows = [
+        _card_row(
+            "kr",
+            "a",
+            "c1",
+            500,
+            trope="exiled healer",
+            copyable="unclear",
+            not_cleared_because="nothing_found",
+        ),
+        _card_row(
+            "kr",
+            "b",
+            "c2",
+            300,
+            trope="exiled healer",
+            copyable="unclear",
+            not_cleared_because="nothing_found",
+        ),
+        _card_row(
+            "kr",
+            "c",
+            "c2",
+            100,
+            trope="exiled healer",
+            copyable="unclear",
+            not_cleared_because="close_work=a Naver webtoon; script_off_trope",
+        ),
+    ]
+    assert _cards(rows) == []
+    (entry,) = judging.not_cleared_tropes(rows)
+    assert (
+        entry["market"],
+        entry["trope"],
+        len(entry["videos"]),
+        entry["channels"],
+    ) == ("kr", "exiled healer", 3, 2)
+    assert entry["median_views_per_month"] == 300
+    assert entry["reasons"] == [
+        {"reason": "the search found no source either way", "videos": 2},
+        {
+            "reason": "a published work has a close premise (a Naver webtoon)",
+            "videos": 1,
+        },
+        {"reason": "its script does not tell this trope", "videos": 1},
+    ]
+    page = judging.render_show_cards([], [], "2026-12-01", [entry])
+    assert "## Tropes with no cleared video" in page
+    assert (
+        "| KR | exiled healer | 3 | 2 | 300 | 2 videos: the search found no source either way; "
+        "1 video: a published work has a close premise (a Naver webtoon); 1 video: its script does not tell this trope |"
+    ) in page

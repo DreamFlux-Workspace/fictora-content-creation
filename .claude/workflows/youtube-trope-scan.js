@@ -8,9 +8,9 @@ export const meta = {
     { title: 'Judge', detail: 'one agent per batch fills look, source and trope', model: 'sonnet' },
     { title: 'Existing-work check', detail: 'web search for a published work behind every copyable video', model: 'sonnet' },
     { title: 'Merge', detail: 'validate, write judgments.csv, re-render the report, fetch the copyable videos\' captions', model: 'sonnet' },
-    { title: 'Script read', detail: 'read each copyable video\'s captions and replay peaks; hold back what the script contradicts', model: 'sonnet' },
+    { title: 'Script read', detail: 'read each cleared video\'s captions and replay peaks; un-clear what the script contradicts', model: 'sonnet' },
     { title: 'Gap read', detail: 'demand and supply per trope', model: 'opus' },
-    { title: 'Show cards', detail: 'per copyable trope: the numbers, three renditions, an episode plan, the start command', model: 'opus' },
+    { title: 'Show cards', detail: 'per trope cleared to adapt: the numbers, three renditions, an episode plan, the start command; the not-cleared tropes and why', model: 'opus' },
   ],
 }
 
@@ -210,7 +210,10 @@ const checks = (
         `A published manga, light novel, web novel, webtoon or anime with the same title or the same distinctive premise means existing_work "yes". ` +
         `A generic premise shared by many stories is not a match. Other videos by the same channel are not a published work.\n` +
         `   existing_work is "no" only when the searches ran and found nothing. If you could not search, or the results are thin or ambiguous, it is "unclear".\n` +
-        `3. Write ${judging}/ip_check_${market}.json as {"checks": [{"video_id", "existing_work", "evidence"}]}, one entry per candidate. ` +
+        `   Every "unclear" says why, in unclear_why: "close_work" when you found a published work whose premise is close but not clearly the same ` +
+        `(name it in work), "nothing_found" when the searches ran and were thin or ambiguous, "no_search" when you could not search.\n` +
+        `3. Write ${judging}/ip_check_${market}.json as {"checks": [{"video_id", "existing_work", "evidence", "unclear_why", "work"}]}, one entry per candidate ` +
+        `(unclear_why and work only where they apply). ` +
         `evidence is one sentence naming what you searched and what you found, with the work's name and a URL when existing_work is "yes".\n\n` +
         `Return the counts.`,
       {
@@ -233,7 +236,7 @@ const checks = (
     ),
   )
 ).filter(Boolean)
-log(checks.map((c) => `${c.market}: ${c.existing_no} cleared, ${c.existing_yes} existing works, ${c.existing_unclear} unclear`).join('; '))
+log(checks.map((c) => `${c.market}: ${c.existing_no} cleared, ${c.existing_yes} existing works, ${c.existing_unclear} not cleared`).join('; '))
 
 phase('Merge')
 const MERGE_SCHEMA = {
@@ -289,7 +292,7 @@ if (merged && !merged.ok) {
   merged = await agent(mergePrompt, { label: 'merge and render (after repair)', phase: 'Merge', model: 'sonnet', effort: 'low', schema: MERGE_SCHEMA })
 }
 if (!merged || !merged.ok) return { ok: false, stage: 'Merge', error: merged ? merged.error : 'the merge agent did not finish', out }
-log(`${merged.copyable_yes} copyable after the check, ${merged.copyable_unclear} unclear, ${merged.unjudged_kept_videos} kept videos unjudged`)
+log(`${merged.copyable_yes} cleared to adapt, ${merged.copyable_unclear} not cleared, ${merged.unjudged_kept_videos} kept videos unjudged`)
 
 phase('Script read')
 const readBatches = merged.read_batches || []
@@ -357,7 +360,7 @@ const applied = await agent(
 if (!applied || !applied.ok) return { ok: false, stage: 'Script read', error: applied ? applied.error : 'the script reads were not applied', out }
 log(
   `${applied.script_reads} scripts read by ${scriptReads.length} agents, ${applied.left_out} left out, ` +
-    `${applied.held_by_script_read.length} videos held back by their own script; ${applied.copyable_yes} copyable now`,
+    `${applied.held_by_script_read.length} videos not cleared by their own script; ${applied.copyable_yes} cleared now`,
 )
 
 const gapPrompt =
@@ -367,7 +370,9 @@ const gapPrompt =
     `- ${judging}/cards.json : one entry per market and copyable trope, with its videos, channels, median views per month, lengths, subscribers and top videos. ` +
     `Use these numbers unchanged for every per-trope figure; do not recompute them.\n` +
     `- ${out}/report.md : the funnel and the query-group tables per market.\n` +
-    `- ${out}/videos.csv : every kept video. The copyable ones have copyable = yes; trope, look, based_on, title_meaning and judgment_note are filled for judged rows only.\n` +
+    `- ${out}/videos.csv : every kept video. The copyable ones have copyable = yes; trope, look, based_on, title_meaning and judgment_note are filled for judged rows only. ` +
+    `copyable = unclear rows carry not_cleared_because: one or more reasons, separated by ";", each a code with the work named after "=".\n` +
+    `- ${judging}/cards.json "not_cleared_tropes" : tropes with no cleared video, with each video's reasons and the count per reason.\n` +
     `- ${judging}/proposed_tropes.json : tropes a judge proposed that are not in the vocabulary.\n` +
     `- ${vocabulary} : what each trope name means.\n\n` +
     `Compute every other number with a short Python script over videos.csv; do not estimate from reading. ` +
@@ -382,11 +387,16 @@ const gapPrompt =
     `4. What the winning videos share: words that recur in their titles, their lengths, what their thumbnails show (from title_meaning and judgment_note only). ` +
     `Then, from the "script" entry cards.json carries for a model video whose captions were read: how those videos open (hook_type and the opening line's meaning), ` +
     `by which second the premise is clear, when the unfair moment and the turn come, and what happens at the most replayed moments. Say how many videos each statement rests on.\n` +
-    `5. What was dropped and why it matters: how many of the judged videos were re-uploads, recaps, fan works, photoreal originals or existing works caught by the check, per market.\n` +
+    `5. What was dropped or not cleared, and why it matters: how many of the judged videos were re-uploads, recaps, fan works, photoreal originals or existing works caught by the check, per market. ` +
+    `Then the not-cleared videos per trope, with the count per reason, starting with the tropes that have no cleared video at all.\n` +
     `6. Proposed tropes, each with its one-sentence description and its videos, for a person to accept into the vocabulary or reject.\n` +
     `7. Limits: ${merged.unjudged_kept_videos} kept videos were not judged; judgments come from thumbnails and titles; ` +
     `a script read covers a copyable video's first ten minutes, its replay peaks and its ending, from captions that can mis-hear; ` +
     `the region setting is partial; and any trope with fewer than three videos is an example, not a measurement. Mark those rows in the tables.\n\n` +
+    `Words. Call a copyable = yes video "cleared to adapt" and a copyable = unclear video "not cleared"; never write "copyable", "unclear" or "held back". ` +
+    `A not-cleared video's views are "left out of the demand numbers". Whenever you mention not-cleared videos, say why, from not_cleared_because: ` +
+    `the count per reason in plain words ("2 have a close published work, a Kadokawa light novel; 4: the search found no source either way"), never one blanket reason. ` +
+    `A trope with no cleared video goes under part 5 with its videos, channels, median views per month and its reasons.\n\n` +
     `Write plain declarative sentences. No sales language, no advice the numbers do not support, no recommendation to copy any specific video. ` +
     `Every claim carries its count.\n\n` +
     `Return the path, a two-sentence headline, and the top tropes per market.`

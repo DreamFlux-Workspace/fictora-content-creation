@@ -56,7 +56,13 @@ Propose `new: <name>` only when no entry fits and you can state the engine in on
 
 ## The existing-work check
 
-Every `yes` is checked once more before it counts, by a search for a published manga, light novel, web novel, webtoon or anime with the same title or the same distinctive premise. The check writes `yes`, `no` or `unclear` with the evidence it found. Only `no` leaves the video copyable. Default to `unclear` when the search is thin.
+Every `yes` is checked once more before it counts, by a search for a published manga, light novel, web novel, webtoon or anime with the same title or the same distinctive premise. The check writes `yes`, `no` or `unclear` with the evidence it found. Only `no` clears the video to adapt. Default to `unclear` when the search is thin, and say why in `unclear_why`:
+
+- `close_work`: a published work has a close premise but is not clearly the same story. Name it in `work`.
+- `nothing_found`: the searches ran and came back thin or ambiguous.
+- `no_search`: you could not search.
+
+A video that is not cleared keeps every reason it earned, in `not_cleared_because`, and every page that mentions it says why.
 
 ## Script read
 
@@ -82,7 +88,7 @@ Copy every `native` line from `lines`. The validator checks each one against the
 
 A time is evidence. Write `null` before you guess one. In a compilation of several stories, read the first story and say so in the first beat.
 
-A video whose script names a published work, or whose `trope_fits` is `no`, is held back as `unclear` at the next merge.
+A video whose script names a published work, or whose `trope_fits` is `no`, is not cleared at the next merge, with that reason added to any it already has.
 
 ## Show cards
 
