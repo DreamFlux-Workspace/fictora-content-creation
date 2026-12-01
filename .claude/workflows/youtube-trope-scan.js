@@ -203,18 +203,29 @@ const checks = (
         `You are the skeptic. A judge marked some ${market} videos as original stories we may copy the trope from. ` +
         `Copying from a video that is really an existing published work is the costly mistake, so try to prove each one is an existing work.\n\n` +
         `1. List the candidates:\n   ${judgingTool} candidates --out "${out}" --market ${market}\n` +
-        `   If the list is empty, write {"checks": []} to the file in step 3 and return zeros.\n` +
-        `2. Read the section "The existing-work check" in ${rubric}. For each candidate, search the web in the video's own language ` +
+        `   Each candidate carries the video's own description and tags. If the list is empty, write {"checks": []} to the file in step 4 and return zeros.\n` +
+        `2. Read the section "The existing-work check" in ${rubric}. For each candidate, read its description and tags before you search, and set description_says:\n` +
+        `   "names_source" when they name where the story comes from: a published work, a broadcast or radio show, another creator, or that the video is a retelling. ` +
+        `Then existing_work is "yes" and the evidence quotes the description. If it only says that some of the channel's videos are retellings, existing_work is "unclear" ` +
+        `with unclear_why "close_work" and the source in work. Never "no".\n` +
+        `   "own_work" when they say the channel made the story itself (its own series, credits for its own planning, story or drawing) and name no source. ` +
+        `This is evidence, not proof: a channel can call a retelling its own, so still search. A published work with the same title or distinctive premise means "yes". ` +
+        `If the searches ran and found no such work, it is "no", even when the title is generic and the results are thin.\n` +
+        `   "silent" when they say nothing about where the story comes from, or are empty. Then the rule in step 3 holds unchanged.\n` +
+        `   A viewer's anecdote the channel turned into its own cartoon is the channel's own work. A named broadcast or radio show's listener stories are a source.\n` +
+        `   For "names_source" and "own_work", copy the words that say it into description_quote, exactly as written in the description, or one whole tag. ` +
+        `The script refuses a quote it cannot find there.\n` +
+        `3. Unless the description names a source, search the web in the video's own language ` +
         `(load a web search tool with ToolSearch if you do not have one). Search the title's distinctive phrase, with and without words such as ` +
         `漫画, 小説, なろう, カクヨム, コミカライズ (jp) or 웹툰, 웹소설, 카카오페이지, 네이버 시리즈, 원작 (kr). ` +
         `A published manga, light novel, web novel, webtoon or anime with the same title or the same distinctive premise means existing_work "yes". ` +
         `A generic premise shared by many stories is not a match. Other videos by the same channel are not a published work.\n` +
-        `   existing_work is "no" only when the searches ran and found nothing. If you could not search, or the results are thin or ambiguous, it is "unclear".\n` +
+        `   For a silent description, existing_work is "no" only when the searches ran and found nothing. If you could not search, or the results are thin or ambiguous, it is "unclear".\n` +
         `   Every "unclear" says why, in unclear_why: "close_work" when you found a published work whose premise is close but not clearly the same ` +
         `(name it in work), "nothing_found" when the searches ran and were thin or ambiguous, "no_search" when you could not search.\n` +
-        `3. Write ${judging}/ip_check_${market}.json as {"checks": [{"video_id", "existing_work", "evidence", "unclear_why", "work"}]}, one entry per candidate ` +
-        `(unclear_why and work only where they apply). ` +
-        `evidence is one sentence naming what you searched and what you found, with the work's name and a URL when existing_work is "yes".\n\n` +
+        `4. Write ${judging}/ip_check_${market}.json as {"checks": [{"video_id", "description_says", "description_quote", "existing_work", "evidence", "unclear_why", "work"}]}, ` +
+        `one entry per candidate (description_quote, unclear_why and work only where they apply). ` +
+        `evidence is one sentence naming what you read or searched and what you found, with the work's name, and its URL when a search found it, when existing_work is "yes".\n\n` +
         `Return the counts.`,
       {
         label: `existing-work check ${market}`,
@@ -249,6 +260,10 @@ const MERGE_SCHEMA = {
     copyable_no: { type: 'integer' },
     copyable_unclear: { type: 'integer' },
     proposed_tropes: { type: 'array', items: { type: 'string' } },
+    description_read: {
+      type: 'object',
+      properties: { names_source: { type: 'integer' }, own_work: { type: 'integer' }, silent: { type: 'integer' } },
+    },
     unjudged_kept_videos: { type: 'integer' },
     refetched_anything: { type: 'boolean' },
     read_batches: {
@@ -285,14 +300,17 @@ if (merged && !merged.ok) {
       `A judged file (batch_*.judged.json) is repaired by redoing the judgments it reports as missing or invalid, from the batch's .json list and .jpg sheet, ` +
       `then running: ${judgingTool} validate --out "${out}" --batch <id> until it prints "valid": true. ` +
       `An existing-work file (ip_check_*.json) is repaired by doing the missing checks as that rubric section describes ` +
-      `(candidates come from: ${judgingTool} candidates --out "${out}" --market <market>), and removing entries for videos that are not candidates. ` +
-      `Never mark a video's existing_work "no" without having searched for it.`,
+      `(candidates come from: ${judgingTool} candidates --out "${out}" --market <market>, each with its description and tags), and removing entries for videos that are not candidates. ` +
+      `Every entry carries description_says, and description_quote copied from that video's description or tags unless description_says is "silent". ` +
+      `Never mark a video's existing_work "no" without having searched for it, and never when its description names a source.`,
     { label: 'repair refused file', phase: 'Merge', model: 'sonnet', effort: 'medium' },
   )
   merged = await agent(mergePrompt, { label: 'merge and render (after repair)', phase: 'Merge', model: 'sonnet', effort: 'low', schema: MERGE_SCHEMA })
 }
 if (!merged || !merged.ok) return { ok: false, stage: 'Merge', error: merged ? merged.error : 'the merge agent did not finish', out }
 log(`${merged.copyable_yes} cleared to adapt, ${merged.copyable_unclear} not cleared, ${merged.unjudged_kept_videos} kept videos unjudged`)
+const described = merged.description_read || {}
+log(`descriptions read: ${described.names_source ?? 0} name a source, ${described.own_work ?? 0} say the channel made it, ${described.silent ?? 0} silent`)
 
 phase('Script read')
 const readBatches = merged.read_batches || []
@@ -467,6 +485,7 @@ return {
   not_judged: merged.unjudged_kept_videos,
   copyable: { yes: merged.copyable_yes, no: merged.copyable_no, unclear: merged.copyable_unclear },
   existing_work_checks: checks,
+  description_read: merged.description_read || {},
   script_reads: { read: applied.script_reads, left_out: applied.left_out, no_captions: merged.no_captions || [], held_back: applied.held_by_script_read },
   proposed_tropes: merged.proposed_tropes,
   gap_read: gap ? gap.path : null,

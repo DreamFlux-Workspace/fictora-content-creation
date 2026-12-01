@@ -56,7 +56,21 @@ Propose `new: <name>` only when no entry fits and you can state the engine in on
 
 ## The existing-work check
 
-Every `yes` is checked once more before it counts, by a search for a published manga, light novel, web novel, webtoon or anime with the same title or the same distinctive premise. The check writes `yes`, `no` or `unclear` with the evidence it found. Only `no` clears the video to adapt. Default to `unclear` when the search is thin, and say why in `unclear_why`:
+Every `yes` is checked once more before it counts. The check reads the video's own description and tags first, then searches for a published manga, light novel, web novel, webtoon or anime with the same title or the same distinctive premise. It writes `existing_work` as `yes`, `no` or `unclear` with the evidence it found. Only `no` clears the video to adapt.
+
+First record what the description and tags say, in `description_says`:
+
+| `description_says` | When | Then |
+| --- | --- | --- |
+| `names_source` | They name where the story comes from: a published work, a broadcast or radio show, another creator, or that the video is a retelling or secondary creation. | `existing_work` is `yes`, and the evidence quotes the description. If it says only that some of the channel's videos are retellings, it is `unclear` with `unclear_why` `close_work` and the source in `work`. Never `no`. |
+| `own_work` | They say the channel made the story itself (its own series, credits for its own planning, story or drawing) and name no source. | Still search, because a channel can call a retelling its own. A published work with the same title or distinctive premise means `yes`. If the searches ran and found no such work, it is `no`, even when the title is generic and the results are thin. |
+| `silent` | They say nothing about where the story comes from, or are empty. | `no` only when the searches ran and found nothing. Thin or ambiguous results are `unclear`. |
+
+A viewer's anecdote that the channel turned into its own cartoon is the channel's own work. The listener stories of a named broadcast or radio show are a source.
+
+For `names_source` and `own_work`, copy the words that say it into `description_quote`: exact words from the description, or one whole tag. The script refuses a quote it cannot find in that video's description or tags. Spacing, case and punctuation may differ.
+
+Every `unclear` says why in `unclear_why`:
 
 - `close_work`: a published work has a close premise but is not clearly the same story. Name it in `work`.
 - `nothing_found`: the searches ran and came back thin or ambiguous.
