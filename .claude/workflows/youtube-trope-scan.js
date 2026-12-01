@@ -210,22 +210,29 @@ const checks = (
         `with unclear_why "close_work" and the source in work. Never "no".\n` +
         `   "own_work" when they say the channel made the story itself (its own series, credits for its own planning, story or drawing) and name no source. ` +
         `This is evidence, not proof: a channel can call a retelling its own, so still search. A published work with the same title or distinctive premise means "yes". ` +
-        `If the searches ran and found no such work, it is "no", even when the title is generic and the results are thin.\n` +
-        `   "silent" when they say nothing about where the story comes from, or are empty. Then the rule in step 3 holds unchanged.\n` +
+        `If the searches ran and found no such work, it is "no".\n` +
+        `   "silent" when they say nothing about where the story comes from, or are empty. Then step 3 decides.\n` +
         `   A viewer's anecdote the channel turned into its own cartoon is the channel's own work. A named broadcast or radio show's listener stories are a source.\n` +
         `   For "names_source" and "own_work", copy the words that say it into description_quote, exactly as written in the description, or one whole tag. ` +
         `The script refuses a quote it cannot find there.\n` +
         `3. Unless the description names a source, search the web in the video's own language ` +
-        `(load a web search tool with ToolSearch if you do not have one). Search the title's distinctive phrase, with and without words such as ` +
+        `(load a web search tool with ToolSearch if you do not have one). Run at least two searches per video: the title's distinctive phrase on its own, ` +
+        `and that phrase or the premise with a format word such as ` +
         `漫画, 小説, なろう, カクヨム, コミカライズ (jp) or 웹툰, 웹소설, 카카오페이지, 네이버 시리즈, 원작 (kr). ` +
         `A published manga, light novel, web novel, webtoon or anime with the same title or the same distinctive premise means existing_work "yes". ` +
         `A generic premise shared by many stories is not a match. Other videos by the same channel are not a published work.\n` +
-        `   For a silent description, existing_work is "no" only when the searches ran and found nothing. If you could not search, or the results are thin or ambiguous, it is "unclear".\n` +
-        `   Every "unclear" says why, in unclear_why: "close_work" when you found a published work whose premise is close but not clearly the same ` +
-        `(name it in work), "nothing_found" when the searches ran and were thin or ambiguous, "no_search" when you could not search.\n` +
-        `4. Write ${judging}/ip_check_${market}.json as {"checks": [{"video_id", "description_says", "description_quote", "existing_work", "evidence", "unclear_why", "work"}]}, ` +
+        `   What a search result means: an original story has no footprint on the web, so few results, or only unrelated works, is what an original looks like. ` +
+        `That is "no", not "unclear". existing_work is "no" when the searches ran and none of the results is a published work with the same title or the same distinctive premise, ` +
+        `for a silent description and for "own_work" alike.\n` +
+        `   Every "unclear" says why, in unclear_why: "close_work" when a specific published work has a close premise but is not clearly the same story ` +
+        `(name it in work); "no_search" when the search tool did not run or returned an error; "nothing_found" only when the description is silent ` +
+        `and the title states no premise to search for (a single common word or stock phrase, such as a video titled just 동거, "Cohabitation"), so no search can tell either way. ` +
+        `With "own_work", such a title is still "no".\n` +
+        `4. Write ${judging}/ip_check_${market}.json as {"checks": [{"video_id", "description_says", "description_quote", "searched", "existing_work", "evidence", "unclear_why", "work"}]}, ` +
         `one entry per candidate (description_quote, unclear_why and work only where they apply). ` +
-        `evidence is one sentence naming what you read or searched and what you found, with the work's name, and its URL when a search found it, when existing_work is "yes".\n\n` +
+        `searched is the list of query strings you actually ran for that video, at least two different ones; leave it out only when the description names a source or the search could not run. ` +
+        `evidence is one sentence naming what the results showed for THIS video, never a sentence reused across videos, ` +
+        `with the work's name, and its URL when a search found it, when existing_work is "yes".\n\n` +
         `Return the counts.`,
       {
         label: `existing-work check ${market}`,
@@ -302,6 +309,8 @@ if (merged && !merged.ok) {
       `An existing-work file (ip_check_*.json) is repaired by doing the missing checks as that rubric section describes ` +
       `(candidates come from: ${judgingTool} candidates --out "${out}" --market <market>, each with its description and tags), and removing entries for videos that are not candidates. ` +
       `Every entry carries description_says, and description_quote copied from that video's description or tags unless description_says is "silent". ` +
+      `Every entry also carries searched, the at least two different queries actually run for that video, unless the description names a source or unclear_why is "no_search". ` +
+      `"nothing_found" is only for a silent description whose title states no premise to search for. ` +
       `Never mark a video's existing_work "no" without having searched for it, and never when its description names a source.`,
     { label: 'repair refused file', phase: 'Merge', model: 'sonnet', effort: 'medium' },
   )
@@ -413,7 +422,7 @@ const gapPrompt =
     `the region setting is partial; and any trope with fewer than three videos is an example, not a measurement. Mark those rows in the tables.\n\n` +
     `Words. Call a copyable = yes video "cleared to adapt" and a copyable = unclear video "not cleared"; never write "copyable", "unclear" or "held back". ` +
     `A not-cleared video's views are "left out of the demand numbers". Whenever you mention not-cleared videos, say why, from not_cleared_because: ` +
-    `the count per reason in plain words ("2 have a close published work, a Kadokawa light novel; 4: the search found no source either way"), never one blanket reason. ` +
+    `the count per reason in plain words ("2 have a close published work, a Kadokawa light novel; 4: the title is too generic to search and the description says nothing"), never one blanket reason. ` +
     `A trope with no cleared video goes under part 5 with its videos, channels, median views per month and its reasons.\n\n` +
     `Write plain declarative sentences. No sales language, no advice the numbers do not support, no recommendation to copy any specific video. ` +
     `Every claim carries its count.\n\n` +

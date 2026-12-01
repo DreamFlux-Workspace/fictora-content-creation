@@ -18,8 +18,8 @@ Files live under ``<out>/judging/``::
     batch_jp_01.jpg          the thumbnail sheet
     batch_jp_01.judged.json  {"judgments": [{video_id, title_meaning, look, based_on, trope, trope_description?,
                              copyable, note?}]}, written by whoever judged the batch
-    ip_check_jp.json         {"checks": [{video_id, description_says, description_quote?, existing_work, evidence,
-                             unclear_why?, work?}]}, written by the existing-work check
+    ip_check_jp.json         {"checks": [{video_id, description_says, description_quote?, searched?, existing_work,
+                             evidence, unclear_why?, work?}]}, written by the existing-work check
     teardown.json            {"videos": [...]}, the valid script reads, written by ``youtube_trope_teardown.py collect``
     cards.json               {"cards": [...]}, the numbers per copyable trope, written by ``cards``
     renditions.json          {"cards": [{market, trope, engine_beats, renditions, hook, title_pattern, avoid,
@@ -107,7 +107,7 @@ DESCRIPTION_SAYS = {
 #: Every reason a video judged copyable is not cleared to adapt, in plain words. ``{work}`` is the published work named.
 NOT_CLEARED_REASONS = {
     "close_work": "a published work has a close premise ({work})",
-    "nothing_found": "the search found no source either way",
+    "nothing_found": "the title is too generic to search and the description says nothing",
     "no_search": "the search could not run",
     "script_names_work": "its own script names a published work ({work})",
     "script_off_trope": "its script does not tell this trope",
@@ -345,6 +345,30 @@ def _description_errors(
     return errors
 
 
+def _search_errors(row: Mapping[str, Any]) -> list[str]:
+    vid, says = row.get("video_id"), row.get("description_says")
+    why = row.get("unclear_why") if row.get("existing_work") == "unclear" else None
+    errors = []
+    # names_source is already refused for nothing_found by its own rule, with its own message.
+    if why == "nothing_found" and says == "own_work":
+        errors.append(
+            f"{vid}: nothing_found is only for a silent description whose title states no premise "
+            "to search for; with own_work and no published work found, existing_work is no"
+        )
+    searched = row.get("searched")
+    queries = (
+        {q.strip() for q in searched if isinstance(q, str) and q.strip()}
+        if isinstance(searched, list)
+        else set()
+    )
+    if says in ("own_work", "silent") and why != "no_search" and len(queries) < 2:
+        errors.append(
+            f"{vid}: searched needs the queries you ran for this video, at least two different ones: "
+            "the title's distinctive phrase, and that phrase or the premise with a format word"
+        )
+    return errors
+
+
 def check_ip_checks(candidates: Mapping[str, Mapping[str, Any]], raw: Any) -> list[str]:
     """Every way ``raw`` breaks the contract; ``candidates`` maps each copyable video to its ``own_words``."""
     rows = raw.get("checks") if isinstance(raw, dict) else None
@@ -386,6 +410,7 @@ def check_ip_checks(candidates: Mapping[str, Mapping[str, Any]], raw: Any) -> li
             )
         if isinstance(row, dict):
             errors += _description_errors(row, candidates.get(str(row.get("video_id"))))
+            errors += _search_errors(row)
     return errors
 
 

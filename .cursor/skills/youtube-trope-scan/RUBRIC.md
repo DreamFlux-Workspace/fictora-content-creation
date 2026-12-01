@@ -63,18 +63,22 @@ First record what the description and tags say, in `description_says`:
 | `description_says` | When | Then |
 | --- | --- | --- |
 | `names_source` | They name where the story comes from: a published work, a broadcast or radio show, another creator, or that the video is a retelling or secondary creation. | `existing_work` is `yes`, and the evidence quotes the description. If it says only that some of the channel's videos are retellings, it is `unclear` with `unclear_why` `close_work` and the source in `work`. Never `no`. |
-| `own_work` | They say the channel made the story itself (its own series, credits for its own planning, story or drawing) and name no source. | Still search, because a channel can call a retelling its own. A published work with the same title or distinctive premise means `yes`. If the searches ran and found no such work, it is `no`, even when the title is generic and the results are thin. |
-| `silent` | They say nothing about where the story comes from, or are empty. | `no` only when the searches ran and found nothing. Thin or ambiguous results are `unclear`. |
+| `own_work` | They say the channel made the story itself (its own series, credits for its own planning, story or drawing) and name no source. | Still search, because a channel can call a retelling its own. A published work with the same title or distinctive premise means `yes`. If the searches ran and found no such work, it is `no`. |
+| `silent` | They say nothing about where the story comes from, or are empty. | The searches decide, as below. |
 
 A viewer's anecdote that the channel turned into its own cartoon is the channel's own work. The listener stories of a named broadcast or radio show are a source.
 
 For `names_source` and `own_work`, copy the words that say it into `description_quote`: exact words from the description, or one whole tag. The script refuses a quote it cannot find in that video's description or tags. Spacing, case and punctuation may differ.
 
+Unless the description names a source, run at least two searches per video: the title's distinctive phrase on its own, and that phrase or the premise with a format word (manga, novel, web novel, webtoon). Record the queries you ran in `searched`. The script refuses a row with fewer than two different queries, except when the description names a source or `unclear_why` is `no_search`. `evidence` is one sentence naming what the results showed for this video, never a sentence reused across videos.
+
+What a search result means: an original story has no footprint on the web, so few results, or only unrelated works, is what an original looks like. That is `no`, not `unclear`. `existing_work` is `no` when the searches ran and none of the results is a published work with the same title or the same distinctive premise. This holds for a `silent` description and for `own_work` alike.
+
 Every `unclear` says why in `unclear_why`:
 
-- `close_work`: a published work has a close premise but is not clearly the same story. Name it in `work`.
-- `nothing_found`: the searches ran and came back thin or ambiguous.
-- `no_search`: you could not search.
+- `close_work`: a specific published work has a close premise but is not clearly the same story. Name it in `work`.
+- `no_search`: the search tool did not run or returned an error.
+- `nothing_found`: only when the description is `silent` and the title states no premise to search for (a single common word or stock phrase, such as a video titled just 동거, "Cohabitation"), so no search can tell either way. With `own_work`, such a title is still `no`.
 
 A video that is not cleared keeps every reason it earned, in `not_cleared_because`, and every page that mentions it says why.
 

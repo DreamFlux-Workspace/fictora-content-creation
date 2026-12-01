@@ -82,7 +82,7 @@ def _write_cached_video(
     )
 
 
-def _write_checks(out: Path, market: str, checks: list[dict[str, str]]) -> None:
+def _write_checks(out: Path, market: str, checks: list[dict[str, Any]]) -> None:
     (out / "judging" / f"ip_check_{market}.json").write_text(
         json.dumps({"checks": checks}), encoding="utf-8"
     )
@@ -199,6 +199,7 @@ def test_merge_keeps_a_video_copyable_only_when_the_existing_work_check_clears_i
                 "video_id": "clear",
                 "description_says": "own_work",
                 "description_quote": "Story and art: our team",
+                "searched": ["clear", "clear manga"],
                 "existing_work": "no",
                 "evidence": "no manga or novel by this title",
             },
@@ -212,6 +213,7 @@ def test_merge_keeps_a_video_copyable_only_when_the_existing_work_check_clears_i
             {
                 "video_id": "murky",
                 "description_says": "silent",
+                "searched": ["murky", "murky novel"],
                 "existing_work": "unclear",
                 "evidence": "a similar title exists",
                 "unclear_why": "close_work",
@@ -259,6 +261,7 @@ def test_merge_refuses_when_a_copyable_video_has_no_existing_work_check(
             {
                 "video_id": "a",
                 "description_says": "silent",
+                "searched": ["a", "a manga"],
                 "existing_work": "no",
                 "evidence": "nothing found",
             }
@@ -380,7 +383,7 @@ def test_a_card_reads_demand_and_supply_from_the_copyable_videos_only() -> None:
     assert [v["url"][-1] for v in card["model_videos"]] == ["a", "c", "b"]
     held = card["not_cleared"]
     assert [(v["views_per_month"], v["because"]) for v in held["videos"]] == [
-        (9000, ["the search found no source either way"])
+        (9000, ["the title is too generic to search and the description says nothing"])
     ]
     assert card["title_words"] == [{"word": "異世界漫画", "channels": 3}]
 
@@ -700,6 +703,7 @@ def test_an_unclear_check_must_say_why_and_name_a_close_work() -> None:
     base = {
         "video_id": "v",
         "description_says": "silent",
+        "searched": ["동거", "동거 웹툰"],
         "existing_work": "unclear",
         "evidence": "searched the title",
     }
@@ -738,7 +742,7 @@ def test_a_video_keeps_every_reason_it_was_not_cleared() -> None:
     )
     assert row["copyable"] == "unclear"
     assert judging.not_cleared_reasons(row["not_cleared_because"]) == [
-        "the search found no source either way",
+        "the title is too generic to search and the description says nothing",
         "its own script names a published work (Healer, Reborn)",
         "its script does not tell this trope",
     ]
@@ -784,7 +788,10 @@ def test_a_trope_with_no_cleared_video_is_listed_with_the_count_per_reason() -> 
     ) == ("kr", "exiled healer", 3, 2)
     assert entry["median_views_per_month"] == 300
     assert entry["reasons"] == [
-        {"reason": "the search found no source either way", "videos": 2},
+        {
+            "reason": "the title is too generic to search and the description says nothing",
+            "videos": 2,
+        },
         {
             "reason": "a published work has a close premise (a Naver webtoon)",
             "videos": 1,
@@ -794,7 +801,7 @@ def test_a_trope_with_no_cleared_video_is_listed_with_the_count_per_reason() -> 
     page = judging.render_show_cards([], [], "2026-12-01", [entry])
     assert "## Tropes with no cleared video" in page
     assert (
-        "| KR | exiled healer | 3 | 2 | 300 | 2 videos: the search found no source either way; "
+        "| KR | exiled healer | 3 | 2 | 300 | 2 videos: the title is too generic to search and the description says nothing; "
         "1 video: a published work has a close premise (a Naver webtoon); 1 video: its script does not tell this trope |"
     ) in page
 
@@ -868,7 +875,10 @@ def _check(**overrides: Any) -> dict[str, Any]:
         ),
         (
             _check(
-                description_says="own_work", existing_work="no", description_quote=""
+                description_says="own_work",
+                existing_work="no",
+                description_quote="",
+                searched=["q", "q manga"],
             ),
             "v: description_says own_work needs description_quote, words copied from the "
             "video's description or one of its tags",
@@ -906,7 +916,12 @@ def test_a_check_must_rest_on_what_the_description_says(
             unclear_why="close_work",
             work="the radio show Night Letters",
         ),
-        _check(description_says="silent", description_quote="", existing_work="no"),
+        _check(
+            description_says="silent",
+            description_quote="",
+            existing_work="no",
+            searched=["밤의 편지", "밤의 편지 웹툰"],
+        ),
     ],
     ids=[
         "quote differs in spacing, case and punctuation",
@@ -916,4 +931,85 @@ def test_a_check_must_rest_on_what_the_description_says(
     ],
 )
 def test_a_check_that_rests_on_the_description_passes(check: dict[str, Any]) -> None:
+    assert judging.check_ip_checks(_OWN_WORDS, {"checks": [check]}) == []
+
+
+_SEARCHED_ERROR = "v: searched needs the queries you ran for this video"
+
+
+@pytest.mark.parametrize(
+    ("check", "error"),
+    [
+        (
+            _check(description_says="silent", existing_work="no", searched=["동거"]),
+            _SEARCHED_ERROR,
+        ),
+        (
+            _check(
+                description_says="silent",
+                existing_work="no",
+                searched=["동거 웹툰", " 동거 웹툰 "],
+            ),
+            _SEARCHED_ERROR,
+        ),
+        (
+            _check(description_says="silent", existing_work="no"),
+            _SEARCHED_ERROR,
+        ),
+        (
+            _check(
+                description_says="own_work",
+                description_quote="Night Letters",
+                existing_work="unclear",
+                unclear_why="nothing_found",
+                searched=["동거", "동거 웹툰"],
+            ),
+            "v: nothing_found is only for a silent description",
+        ),
+    ],
+    ids=[
+        "one query",
+        "two identical queries",
+        "no searched",
+        "nothing found with own work",
+    ],
+)
+def test_a_check_must_record_the_searches_it_ran(
+    check: dict[str, Any], error: str
+) -> None:
+    errors = judging.check_ip_checks(_OWN_WORDS, {"checks": [check]})
+
+    assert len(errors) == 1 and errors[0].startswith(error), errors
+
+
+@pytest.mark.parametrize(
+    "check",
+    [
+        _check(),
+        _check(
+            description_says="silent",
+            existing_work="unclear",
+            unclear_why="no_search",
+            evidence="the search tool returned an error",
+        ),
+        _check(
+            description_says="silent",
+            existing_work="no",
+            searched=["밤의 편지", "밤의 편지 웹툰"],
+        ),
+        _check(
+            description_says="silent",
+            existing_work="unclear",
+            unclear_why="nothing_found",
+            searched=["동거", "동거 웹툰"],
+        ),
+    ],
+    ids=[
+        "names a source without searches",
+        "search could not run",
+        "silent, two queries, cleared",
+        "silent, generic title, nothing found",
+    ],
+)
+def test_a_check_with_the_searches_it_needs_passes(check: dict[str, Any]) -> None:
     assert judging.check_ip_checks(_OWN_WORDS, {"checks": [check]}) == []
