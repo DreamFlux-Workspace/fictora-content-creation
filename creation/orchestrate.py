@@ -102,6 +102,7 @@ from creation.post.take_facts import (
     save_take_facts,
     shot_people_lines,
     take_head,
+    take_vendor_note,
 )
 from creation.prices import (
     fal_billing_day,
@@ -2624,6 +2625,8 @@ def collect_takes(
             record_filmed(desk, episode=episode, take_id=take_id)
         jobs.append(
             f"{head}: take job `{clip['job_id']}`"
+            # Which vendor filmed it: the facts' endpoint_id is the frozen lane id.
+            + take_vendor_note(facts)
             + (
                 f" ({priced[1]}, ${priced[0]:.2f})"
                 if priced

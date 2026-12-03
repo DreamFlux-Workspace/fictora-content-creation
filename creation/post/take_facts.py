@@ -541,6 +541,34 @@ def take_head(take_id: str, facts: Mapping[str, Any] | None) -> str:
     )
 
 
+def take_vendor_note(facts: Mapping[str, Any] | None) -> str:
+    """``, filmed on fal at `alibaba/wan-3.0/reference-to-video``` for a take whose facts name its vendor.
+
+    The facts' ``endpoint_id`` is the lane id, frozen whatever vendor filmed the take; the
+    server reports the vendor on its provider attempt as ``vendor`` and the endpoint it was
+    sent to there as ``vendor_endpoint_id`` (fictora-drama ADR 0021).
+
+    Parameters
+    ----------
+    facts
+        A take facts body (``{"take_facts": {...}}`` or the facts alone), or ``None``.
+
+    Returns
+    -------
+    str
+        The words to put after the take's job id; empty when the server named no vendor
+        (an older server, or a take not sent yet).
+    """
+
+    body = (facts or {}).get("take_facts", facts or {})
+    vendor = body.get("vendor") if isinstance(body, Mapping) else None
+    if not isinstance(vendor, str) or not vendor.strip():
+        return ""
+    endpoint = body.get("vendor_endpoint_id")
+    at = f" at `{endpoint}`" if isinstance(endpoint, str) and endpoint.strip() else ""
+    return f", filmed on {vendor}{at}"
+
+
 def has_people(facts: Mapping[str, Any] | None) -> bool:
     """Whether any shot in the facts carries a head count (``people``)."""
 
@@ -663,5 +691,6 @@ __all__ = [
     "stamp_facts",
     "take_add_notes",
     "take_head",
+    "take_vendor_note",
     "take_number",
 ]
