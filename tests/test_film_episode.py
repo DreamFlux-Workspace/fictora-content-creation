@@ -1088,7 +1088,10 @@ def test_the_run_notes_and_desk_facts_say_which_vendor_filmed_each_take(
         "t1": ("fal", "alibaba/wan-3.0/reference-to-video"),
         "t2": ("kie", "kie/wan/3-0-video"),
     }
-    first_shots = [WAN_FILM["parent"]["depends_on"][0], WAN_FILM["parent"]["depends_on"][3]]
+    first_shots = [
+        WAN_FILM["parent"]["depends_on"][0],
+        WAN_FILM["parent"]["depends_on"][3],
+    ]
     for (vendor, endpoint), job_id in zip(sent.values(), first_shots, strict=True):
         api30.routes[("GET", f"/v1/jobs/{job_id}/take-facts")]["take_facts"].update(
             vendor=vendor, vendor_endpoint_id=endpoint
