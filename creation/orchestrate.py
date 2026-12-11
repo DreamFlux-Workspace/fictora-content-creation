@@ -167,6 +167,7 @@ from creation.harness_rules import (
 from creation import line_fit
 from creation.hook_line import gate_hook_line_lines
 from creation.pitch_card import carry_before_paid_step
+from creation.story_glance import print_story_glance
 from creation.stranded_voice import explain_film_refusal, stranded_preflight
 from creation.stylised_only import BriefNoticePause
 from creation.music_feeling import film_lines as music_feeling_film_lines
@@ -1159,6 +1160,7 @@ def status_message(desk: Path) -> str:
             if follow_story_lane(state, run.spine(state.spine_id), out=buffer):
                 save_production(desk, state)
                 moved = buffer.getvalue()
+            print_story_glance(run, state.spine_id, state.episode_ordinal, out=sys.stdout)
         except Exception as exc:
             print(f"(could not read the server's video lane: {exc})", file=sys.stderr)
         finally:
@@ -2182,6 +2184,7 @@ def run_step(
             )
 
         if state.phase == "ready_boards_enrol":
+            print_story_glance(run, state.spine_id, ep)
             spine_now = run.spine(state.spine_id or "")
             take_count = len(episode_by_ordinal(load_series(desk), ep).takes)
             if take_count and drawn_board_sets(spine_now, episode=ep) >= set(
@@ -2361,6 +2364,7 @@ def run_step(
             )
 
         if state.phase == "ready_video":
+            print_story_glance(run, state.spine_id, ep)
             return _film(desk, run, state, cfg=cfg, paths=paths)
 
         if state.phase == "complete":
