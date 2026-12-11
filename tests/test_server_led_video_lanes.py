@@ -16,6 +16,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import pytest
+
 from creation import prices
 from creation.harness.http_util import api_error_text
 from creation.orchestrate import lane_rate_words, price_estimate, video_lane_refusal
@@ -326,3 +328,27 @@ def test_a_show_the_server_moved_to_happywan_shows_its_labels_after_a_status_rea
     assert "HappyWan 480P at $0.04/s" in source
     assert "Wan 3.0" not in source
     assert "server moved" not in orchestrate.status_message(tmp_path)
+
+
+def test_status_still_prints_when_the_server_cannot_be_reached(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from creation import orchestrate
+
+    state = _state("wan-3.0")
+    state.spine_id = "sp1"
+    save_production(tmp_path, state)
+
+    def _no_server(desk: Path, st: Any) -> Any:
+        raise RuntimeError("no service token")
+
+    monkeypatch.setattr(orchestrate, "_open_run", _no_server)
+
+    text = orchestrate.status_message(tmp_path)
+
+    assert "spine=sp1" in text
+    assert (
+        "could not read the server's video lane: no service token"
+        in capsys.readouterr().err
+    )
+    assert load_production(tmp_path).video_lane == "wan-3.0"
