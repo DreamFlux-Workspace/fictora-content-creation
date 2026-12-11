@@ -50,7 +50,7 @@ Create a file named `.env` in the repo root (copy from `.env.example`).
 | Variable | If unset |
 | --- | --- |
 | `FICTORA_DRAMA_GENERATION_API_BASE_URL` | Defaults to production: `https://fictora-drama-generation-prod-drama.up.railway.app` |
-| `FICTORA_DRAMA_GENERATION_SESSION_ID` | Each desk stores its own session in `production.json` after you run `start` — you usually leave this commented out. Set it before `start` to pick the new desk's session yourself (for example to switch a video model on for that session first); the video model check then asks as the same session |
+| `FICTORA_DRAMA_GENERATION_SESSION_ID` | Each desk stores its own session in `production.json` after you run `start` — you usually leave this commented out. Set it before `start` to pick the new desk's session yourself (for example to switch a video model on for that session first); the video model check then asks as the same session. While it is set, every new desk you start on this machine uses that one session, so they all count as one owner; comment it out again when you are done |
 
 ### Minimal `.env` example
 
