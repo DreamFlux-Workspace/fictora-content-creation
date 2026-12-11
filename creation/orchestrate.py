@@ -2031,7 +2031,6 @@ def run_step(
                 prompt=state.prompt,
                 preset_id=state.preset_id,
                 preset_version=state.preset_version,
-                video_lane=state.video_lane,
                 tag=f"ep{ep}" if ep >= 2 else "ep1",
                 key_salt=salt,
             )
@@ -2227,7 +2226,6 @@ def run_step(
                 prompt=state.prompt,
                 preset_id=state.preset_id,
                 preset_version=state.preset_version,
-                video_lane=state.video_lane,
                 tag=f"ep{ep}",
                 episode=ep,
                 deadline_seconds=cfg.poll_boards_deadline_seconds,
@@ -2857,7 +2855,6 @@ def _film(
                 preset_version=state.preset_version,
                 caption_style=server_style or SERVER_HOUSE_CAPTION_STYLE,
                 api_captions=server_style is not None,
-                video_lane=state.video_lane,
                 clip_duration_seconds=cfg.clip_duration_seconds,
                 video_idempotency_suffix=state.video_idempotency_suffix,
                 poll_deadline_seconds=cfg.poll_video_deadline_seconds,

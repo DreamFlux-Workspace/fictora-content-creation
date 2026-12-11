@@ -357,8 +357,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     bind.add_argument(
         "--video-lane",
         default=None,
-        help="Video lane: any lane the server lists as available. Default: the desk's saved lane "
-        "(on a desk never bound, none: the server picks).",
+        help="Video lane for a new story: any lane the server lists as available. Default: the "
+        "desk's saved lane (on a desk never bound, none: the server picks). A story that already "
+        "exists films on the lane the server holds for it.",
     )
     bind.add_argument("--episode", type=int, default=1)
     add_production_config_args(bind)

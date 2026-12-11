@@ -345,12 +345,13 @@ def voices_hold_text(body: Any, *, desk: str | Path | None = None) -> str | None
     return "\n".join(lines)
 
 
-#: The server's 409 code when a request names a video model other than the one the story was
-#: filmed on (one model per story after its first episode).
+#: The server's 409 code when a request names a video model the story may not film on (one model
+#: per story after its first episode; after a model move, new episodes film on the new model).
 VIDEO_LANE_LOCKED = "video_lane_locked"
 VIDEO_LANE_LOCKED_FIX = (
-    "This story keeps the video model it was filmed on; nothing was sent. Keep the story's own model "
-    "(re-bind the desk with that --video-lane), or start a new story for another one."
+    "Nothing was filmed or charged. The server picks this story's video model, and this kit sends "
+    "none for a story that already exists, so filming again follows the server's model. Do not "
+    "re-bind the desk with --video-lane; start a new story to film on another model."
 )
 
 

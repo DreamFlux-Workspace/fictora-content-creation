@@ -34,9 +34,10 @@ class ProductionState:
     prompt: str
     preset_id: str
     preset_version: str
-    #: ``model_overrides.video`` sent on every request. ``None`` on a new desk that named no lane:
-    #: nothing is sent, the server picks, and the lane it reports for the story is recorded here
-    #: (:meth:`remember_story_lane`). Older desks keep the lane they saved.
+    #: ``model_overrides.video`` sent on the draft that creates the story; never sent once the
+    #: story exists, where the server owns the lane. ``None`` on a new desk that named no lane:
+    #: the server picks, and the lane it reports is recorded here for prices and labels
+    #: (:meth:`remember_story_lane`).
     video_lane: str | None = None
     episode_ordinal: int = 1
     band: str = "15s"
