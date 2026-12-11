@@ -2,7 +2,7 @@ from datetime import date
 
 import pytest
 
-from creation.prices import WAN_3_0_FAL_ENDPOINT, known_lane, lane_label, take_usd
+from creation.prices import HAPPYWAN_FAL_ENDPOINTS, WAN_3_0_FAL_ENDPOINT, known_lane, lane_label, take_usd
 
 
 @pytest.mark.parametrize(("resolution", "dollars"), [("480P", 0.75), ("720p", 1.5)])
