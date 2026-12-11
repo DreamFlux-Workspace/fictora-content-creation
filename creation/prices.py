@@ -49,6 +49,25 @@ H3_TURBO_PROMO_USD_PER_SECOND: Final = Decimal("0.02")
 H3_TURBO_PROMO_LAST_DAY: Final = date(2026, 9, 30)
 H3_TURBO_USD_PER_SECOND: Final = Decimal("0.04")
 
+WAN_3_0_FAL_ENDPOINT: Final = "alibaba/wan-3.0/reference-to-video"
+"""Wan 3.0 reference-to-video on fal, as the server names it in its estimate and take facts."""
+#: Source: https://fal.ai/models/alibaba/wan-3.0/reference-to-video
+WAN_3_0_FAL_USD_PER_SECOND: Final[dict[str, Decimal]] = {
+    "480P": Decimal("0.05"),
+    "720P": Decimal("0.10"),
+}
+
+HAPPYWAN_FAL_ENDPOINTS: Final = (
+    "alibaba/happy-wan/reference-to-video",
+    "alibaba/happy-wan/text-to-video",
+)
+"""HappyWan on fal, as the server names it in its estimate and take facts."""
+#: HappyWan on fal per rendered second, by resolution (list price).
+HAPPYWAN_FAL_USD_PER_SECOND: Final[dict[str, Decimal]] = {
+    "480P": Decimal("0.05"),
+    "720P": Decimal("0.10"),
+}
+
 #: The clock fal bills on: its dated rates ("the discount ends September 30") are read on San Francisco
 #: time. Evidence (fictora-drama #534): at 09:09 UTC on 2026-10-01 fal's own pricing API still returned
 #: the Turbo promo rate, so the promo ended at 2026-10-01T07:00Z, not at UTC or IST midnight. A fixed
@@ -105,6 +124,8 @@ LANE_DEFAULT_ENDPOINTS: Final[dict[str, tuple[str, str]]] = {
 LANE_LABELS: Final[dict[str, str]] = {
     H3_MAX_R2V_ENDPOINT: "H3 Max R2V",
     H3_MAX_TURBO_I2V_ENDPOINT: "H3 Max Turbo",
+    WAN_3_0_FAL_ENDPOINT: "Wan 3.0",
+    **{endpoint: "HappyWan" for endpoint in HAPPYWAN_FAL_ENDPOINTS},
 }
 
 #: Spend envelopes (warn only, never a block): first episode of a new series, then continuing by band.
@@ -140,6 +161,10 @@ def video_usd_per_second(
 
     if endpoint_id == H3_MAX_R2V_ENDPOINT:
         return H3_MAX_R2V_USD_PER_SECOND.get(resolution.upper())
+    if endpoint_id == WAN_3_0_FAL_ENDPOINT:
+        return WAN_3_0_FAL_USD_PER_SECOND.get(resolution.upper())
+    if endpoint_id in HAPPYWAN_FAL_ENDPOINTS:
+        return HAPPYWAN_FAL_USD_PER_SECOND.get(resolution.upper())
     if endpoint_id == H3_MAX_TURBO_I2V_ENDPOINT and resolution.upper() == H3_RESOLUTION:
         return (
             H3_TURBO_PROMO_USD_PER_SECOND
