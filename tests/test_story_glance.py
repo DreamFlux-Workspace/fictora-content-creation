@@ -1,5 +1,3 @@
-"""The story at a glance: printed from the server's route, silent when the route is missing."""
-
 from __future__ import annotations
 
 from typing import Any
@@ -8,6 +6,7 @@ import pytest
 
 from creation import orchestrate
 from creation.production_state import ProductionState, save_production
+from creation import story_glance
 from creation.story_glance import glance_lines, print_story_glance
 
 GLANCE: dict[str, Any] = {
@@ -44,12 +43,18 @@ GLANCE: dict[str, Any] = {
 }
 
 
+@pytest.fixture(autouse=True)
+def _fresh_process(monkeypatch) -> None:
+    monkeypatch.setattr(story_glance, "_last_printed", [])
+
+
 class _Run:
     def __init__(self, status: int, body: Any) -> None:
         self.status, self.body, self.asked = status, body, []
 
-    def get_optional(self, path: str) -> tuple[int, Any]:
+    def get_optional(self, path: str, **budget: Any) -> tuple[int, Any]:
         self.asked.append(path)
+        self.budget = budget
         return self.status, self.body
 
 
@@ -59,6 +64,7 @@ def test_the_glance_prints_the_story_parts_and_what_the_episode_has_to_land(caps
     assert print_story_glance(run, "sp1", 12)
 
     assert run.asked == ["/v1/spines/sp1/story-glance?episode=12"]
+    assert run.budget == {"attempts": 1, "timeout": 8.0}
     err = capsys.readouterr().err.splitlines()
     assert err[0] == "YOUR STORY · 30 episodes × 60 s · about 30 min"
     assert err[1].startswith("A night courier")
@@ -70,6 +76,83 @@ def test_the_glance_prints_the_story_parts_and_what_the_episode_has_to_land(caps
     assert "· Ep 13  inside: her own keys" in err
     assert err[err.index("THIS EPISODE HAS TO LAND") + 1] == "She reads the label and sees her own name."
     assert "Before: She finds the empty flat's door ajar." in err
+
+
+SERVER_WORDS = {
+    "summary": "30 episodes · 60 s each · about 30 min",
+    "episode_range": "Eps {first}-{last}",
+    "episode_short": "Ep. {n}",
+    "made_line": "Episodes {first}-{last} done",
+    "before_label": "Earlier",
+    "after_label": "Next",
+    "state_now": "Now",
+    "story_heading": "THE SHOW",
+}
+
+
+def test_the_whole_block_uses_the_servers_words() -> None:
+    lines = glance_lines({**GLANCE, "words": SERVER_WORDS})
+
+    assert lines[0] == "THE SHOW · 30 episodes · 60 s each · about 30 min"
+    assert "▶ Part 2  Who sends them  (Eps 11-20 · Now)  The senders close in." in lines
+    assert "✓ Episodes 1-11 done" in lines
+    assert "▶ Ep. 12  the newest label has her own name" in lines
+    assert "Earlier: She finds the empty flat's door ajar." in lines
+    assert "Next: She hides the label from her boss." in lines
+
+
+def test_missing_numbers_never_print_none() -> None:
+    bare = {**GLANCE, "planned_episode_count": None, "episode_seconds": None, "total_minutes": None}
+    bare["parts"] = [{"title": "Part 1", "name": "A", "first_episode": None, "last_episode": None, "state": "now"}]
+    bare["next_episodes"] = [{"ordinal": None, "line": "x"}]
+
+    lines = glance_lines(bare)
+
+    assert lines[0] == "YOUR STORY"
+    assert "▶ Part 1  A" in lines
+    assert not any("None" in line for line in lines)
+
+
+def test_a_broken_template_falls_back() -> None:
+    lines = glance_lines({**GLANCE, "words": {"made_line": "{oops} made"}})
+
+    assert "✓ Ep 1–11 made" in lines
+
+
+def test_the_same_block_prints_once_per_process(capsys) -> None:
+    run = _Run(200, GLANCE)
+
+    assert print_story_glance(run, "sp1", 12)
+    assert print_story_glance(run, "sp1", 12)
+    assert capsys.readouterr().err.count("YOUR STORY") == 1
+
+
+def test_a_glance_that_cannot_be_built_prints_nothing(capsys) -> None:
+    assert not print_story_glance(_Run(200, {**GLANCE, "parts": [None]}), "sp1", 12)
+    assert capsys.readouterr().err == ""
+
+
+@pytest.mark.parametrize("failure", ["busy", "timeout"])
+def test_a_busy_server_or_timeout_answers_fast_without_retry(failure: str, tmp_path) -> None:
+    import httpx
+
+    from creation.harness.session import DramaApiRunSession
+
+    sent: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        if failure == "timeout":
+            raise httpx.ReadTimeout("slow", request=request)
+        return httpx.Response(503, json={"detail": "busy"})
+
+    waits: list[float] = []
+    run = DramaApiRunSession(base_url="http://x", token="t", out_dir=tmp_path, sleep=waits.append)
+    run.client = httpx.Client(transport=httpx.MockTransport(handler))
+
+    assert story_glance.fetch_glance(run, "sp1", 12) is None
+    assert len(sent) == 1
+    assert waits == []
 
 
 def test_the_servers_own_headings_replace_the_defaults() -> None:
@@ -90,7 +173,7 @@ def test_a_server_without_the_route_prints_nothing(status: int, capsys) -> None:
 
 def test_a_lost_connection_or_odd_answer_prints_nothing(capsys) -> None:
     class _Down:
-        def get_optional(self, path: str) -> tuple[int, Any]:
+        def get_optional(self, path: str, **budget: Any) -> tuple[int, Any]:
             raise OSError("no connection")
 
     assert not print_story_glance(_Down(), "sp1", 12)
@@ -115,9 +198,28 @@ def test_status_carries_the_glance_and_survives_a_missing_route(tmp_path, monkey
 
     monkeypatch.setattr(orchestrate, "_open_run", lambda desk, st: _Spine(200, GLANCE))
     text = orchestrate.status_message(tmp_path)
-    assert "YOUR STORY · 30 episodes" in capsys.readouterr().out
+    shown = capsys.readouterr()
+    assert "YOUR STORY · 30 episodes" in shown.err
+    assert shown.out == ""
     assert "spine=sp1" in text
 
     monkeypatch.setattr(orchestrate, "_open_run", lambda desk, st: _Spine(404, {}))
     assert "spine=sp1" in orchestrate.status_message(tmp_path)
-    assert "YOUR STORY" not in capsys.readouterr().out
+    assert capsys.readouterr().err == ""
+
+
+def test_a_glance_failure_never_blames_the_video_lane(tmp_path, monkeypatch, capsys) -> None:
+    state = ProductionState(
+        session_id="s1", prompt="p", preset_id="pre", preset_version="1", spine_id="sp1", episode_ordinal=12
+    )
+    save_production(tmp_path, state)
+
+    class _Spine(_Run):
+        client = type("C", (), {"close": staticmethod(lambda: None)})()
+
+        def spine(self, spine_id: str) -> dict[str, Any]:
+            return {}
+
+    monkeypatch.setattr(orchestrate, "_open_run", lambda desk, st: _Spine(200, {"parts": [None]}))
+    assert "spine=sp1" in orchestrate.status_message(tmp_path)
+    assert "video lane" not in capsys.readouterr().err

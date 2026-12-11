@@ -1160,12 +1160,11 @@ def status_message(desk: Path) -> str:
             if follow_story_lane(state, run.spine(state.spine_id), out=buffer):
                 save_production(desk, state)
                 moved = buffer.getvalue()
-            print_story_glance(run, state.spine_id, state.episode_ordinal, out=sys.stdout)
         except Exception as exc:
             print(f"(could not read the server's video lane: {exc})", file=sys.stderr)
-        finally:
-            if run is not None:
-                run.client.close()
+        if run is not None:
+            print_story_glance(run, state.spine_id, state.episode_ordinal)
+            run.client.close()
     return moved + (
         f"episode={state.episode_ordinal} phase={state.phase} spine={state.spine_id or '—'} "
         f"session={state.session_id}"
