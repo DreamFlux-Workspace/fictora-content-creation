@@ -14,6 +14,7 @@ import glob
 import json
 import re
 import shlex
+import io
 import sys
 import uuid
 from collections import Counter
@@ -1123,11 +1124,45 @@ def _open_run(desk: Path, state: ProductionState) -> DramaApiRunSession:
     )
 
 
+def follow_story_lane(state: ProductionState, spine: Any, *, out: Any = None) -> bool:
+    """Follow the lane the server reports for the story; say so when the server moved a show the desk already had.
+
+    Display, prices and labels only: calls on an existing story never send the lane.
+
+    Returns
+    -------
+    bool
+        ``True`` when the desk's saved lane changed (the caller saves the state).
+    """
+
+    previous = state.video_lane
+    if not state.remember_story_lane(spine):
+        return False
+    if previous:
+        print(
+            f"The server moved this show to {lane_label(state.video_lane)}; the desk now follows it.",
+            file=out or sys.stdout,
+        )
+    return True
+
+
 def status_message(desk: Path) -> str:
-    """Return a one-line operator status for the desk."""
+    """Return a one-line operator status for the desk, led by a line when the server moved its lane."""
 
     state = load_production(desk)
-    return (
+    moved = ""
+    if state.spine_id:
+        run = _open_run(desk, state)
+        try:
+            buffer = io.StringIO()
+            if follow_story_lane(state, run.spine(state.spine_id), out=buffer):
+                save_production(desk, state)
+                moved = buffer.getvalue()
+        except Exception as exc:
+            print(f"(could not read the server's video lane: {exc})", file=sys.stderr)
+        finally:
+            run.client.close()
+    return moved + (
         f"episode={state.episode_ordinal} phase={state.phase} spine={state.spine_id or '—'} "
         f"session={state.session_id}"
     )
@@ -1911,7 +1946,7 @@ def run_step(
             )
             save_production(desk, state)
             spine = run.spine(spine_id)
-            if state.remember_story_lane(spine):
+            if follow_story_lane(state, spine):
                 save_production(desk, state)
             save_spine_snapshot(desk, ep, spine)
             counts = sync_spine_lines(desk, spine, episode=ep)
@@ -2272,11 +2307,11 @@ def run_step(
             estimate = stages.estimate_batch(
                 run, spine_id=state.spine_id or "", episode=ep
             )
+            spine = run.spine(state.spine_id or "")
+            follow_story_lane(state, spine)
             state.remember_server_lane(
                 server_lane(estimate), label=server_lane_label(estimate)
             )
-            spine = run.spine(state.spine_id or "")
-            state.remember_story_lane(spine)
             stopped = film_stop_message(spine, episode=ep)
             if stopped:
                 return StepResult(state.phase, stopped, ())

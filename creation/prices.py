@@ -128,6 +128,12 @@ LANE_LABELS: Final[dict[str, str]] = {
     **{endpoint: "HappyWan" for endpoint in HAPPYWAN_FAL_ENDPOINTS},
 }
 
+LANE_NAMES: Final[dict[str, str]] = {
+    "minimax-h3": "H3 Max Turbo",
+    "wan-3.0": "Wan 3.0",
+    "happywan": "HappyWan",
+}
+
 #: Spend envelopes (warn only, never a block): first episode of a new series, then continuing by band.
 #: Sized when takes filmed on R2V ($1.20 a 15 s take); Turbo takes ($0.30, $0.60 from 2026-10-01) sit well
 #: inside them, so they warn only on real overspend (redraws, re-takes). Kept, not tightened.
@@ -433,7 +439,9 @@ def lane_label(video_lane: str | None, *, server: tuple[str, str] | None = None)
     return (
         LANE_LABELS.get(endpoint[0], endpoint[0])
         if endpoint
-        else str(video_lane or "the server's default model")
+        else LANE_NAMES.get(
+            video_lane or "", video_lane or "the server's default model"
+        )
     )
 
 

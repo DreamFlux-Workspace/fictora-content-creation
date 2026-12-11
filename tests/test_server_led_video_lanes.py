@@ -235,9 +235,7 @@ def test_a_desk_with_no_lane_sends_none_and_the_server_picks() -> None:
     assert pinned["model_overrides"] == {"video": "wan-3.0"}
 
 
-def test_the_desk_records_the_lane_the_server_reports_and_never_overwrites_one() -> (
-    None
-):
+def test_the_desk_follows_the_lane_the_server_reports() -> None:
     state = _state()
     state.video_lane = None
 
@@ -245,8 +243,11 @@ def test_the_desk_records_the_lane_the_server_reports_and_never_overwrites_one()
     assert state.video_lane is None
     assert state.remember_story_lane({"video_lane": "wan-3.0"}) is True
     assert state.video_lane == "wan-3.0"
-    assert state.remember_story_lane({"video_lane": "minimax-h3"}) is False
-    assert state.video_lane == "wan-3.0"
+    assert state.remember_story_lane({"video_lane": "wan-3.0"}) is False
+    state.remember_server_lane(("kie/wan-3.0", "480P"), label="Wan 3.0")
+    assert state.remember_story_lane({"video_lane": "happywan"}) is True
+    assert state.video_lane == "happywan"
+    assert state.server_lane() is None and state.video_lane_label is None
 
 
 def test_a_no_lane_desk_before_any_server_answer_is_server_priced_and_quiet() -> None:
@@ -292,3 +293,36 @@ def test_a_new_desk_binds_the_operators_session_when_set(monkeypatch: Any) -> No
     assert ProductionState.new_session_id("desk") == "pick-me"
     monkeypatch.delenv("FICTORA_DRAMA_GENERATION_SESSION_ID")
     assert ProductionState.new_session_id("desk").startswith("content-ops-desk-")
+
+
+def test_a_show_the_server_moved_to_happywan_shows_its_labels_after_a_status_read(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    from creation import orchestrate
+
+    state = _state("wan-3.0")
+    state.spine_id = "sp1"
+    state.remember_server_lane(("kie/wan-3.0", "480P"), label="Wan 3.0")
+    save_production(tmp_path, state)
+
+    class _Run:
+        client = SimpleNamespace(close=lambda: None)
+
+        def spine(self, spine_id: str) -> dict[str, Any]:
+            return {"video_lane": "happywan", "video_model_choice": "continue"}
+
+    monkeypatch.setattr(orchestrate, "_open_run", lambda desk, st: _Run())
+
+    text = orchestrate.status_message(tmp_path)
+
+    assert text.startswith(
+        "The server moved this show to HappyWan; the desk now follows it.\n"
+    )
+    saved = load_production(tmp_path)
+    assert saved.video_lane == "happywan"
+    assert lane_rate_words(saved, on=DAY) == "HappyWan (priced by the server)"
+    estimate = _wan_estimate(lane_label="HappyWan")
+    _, source, _ = price_estimate(saved, CFG, estimate, cast_count=2, takes=1, on=DAY)
+    assert "HappyWan 480P at $0.04/s" in source
+    assert "Wan 3.0" not in source
+    assert "server moved" not in orchestrate.status_message(tmp_path)

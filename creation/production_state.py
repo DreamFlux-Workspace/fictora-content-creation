@@ -123,19 +123,27 @@ class ProductionState:
             self.video_lane_label = label
 
     def remember_story_lane(self, spine: Any) -> bool:
-        """Record the lane the server reports for the story when the desk named none; ``True`` if it changed.
+        """Follow the lane the server reports for the story (``spine.video_lane``); ``True`` if the desk's changed.
 
-        A desk that never names a lane gets the server's pick. Once the server says which lane
-        the story films on (``spine.video_lane``), the desk keeps it, so later requests name the
-        same lane the story is locked to, never an assumed H3.
+        The server owns the lane. A desk that named none takes the server's pick; a desk whose
+        saved lane differs (the server moved the show) takes the new one and drops the endpoint,
+        resolution and label the old lane left, which the next estimate names again. This only
+        feeds prices and labels: an existing story's calls never send the lane.
         """
 
-        if self.video_lane or not isinstance(spine, dict):
+        if not isinstance(spine, dict):
             return False
         lane = spine.get("video_lane")
         if not isinstance(lane, str) or not lane.strip():
             return False
-        self.video_lane = lane.strip()
+        lane = lane.strip()
+        if lane == self.video_lane:
+            return False
+        if self.video_lane:
+            self.video_endpoint_id = self.video_resolution = self.video_lane_label = (
+                None
+            )
+        self.video_lane = lane
         return True
 
     @staticmethod
