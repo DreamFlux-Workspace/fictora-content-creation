@@ -249,3 +249,37 @@ def test_a_no_lane_desk_before_any_server_answer_is_server_priced_and_quiet() ->
     )
     _, _, warnings = price_estimate(state, CFG, {}, cast_count=1, takes=1, on=DAY)
     assert not any(line.startswith("!!") for line in warnings)
+
+
+def test_the_lane_probe_asks_as_the_desks_own_session(monkeypatch: Any) -> None:
+    from creation import orchestrate
+
+    seen: list[str] = []
+
+    class Probe:
+        def __init__(self, **kwargs: Any) -> None:
+            seen.append(kwargs["session_id"])
+            self.client = SimpleNamespace(close=lambda: None)
+
+        def get_optional(self, path: str) -> tuple[int, Any]:
+            return 200, LANES
+
+    monkeypatch.setattr(orchestrate, "DramaApiRunSession", Probe)
+    monkeypatch.setattr(
+        orchestrate, "load_drama_api_credentials", lambda _r: ("b", "t")
+    )
+    monkeypatch.delenv("FICTORA_DRAMA_GENERATION_SESSION_ID", raising=False)
+
+    orchestrate.fetch_video_lanes("desk-session-1")
+    monkeypatch.setenv("FICTORA_DRAMA_GENERATION_SESSION_ID", "env-session")
+    orchestrate.fetch_video_lanes()
+    orchestrate.fetch_video_lanes("desk-session-1")
+
+    assert seen == ["desk-session-1", "env-session", "desk-session-1"]
+
+
+def test_a_new_desk_binds_the_operators_session_when_set(monkeypatch: Any) -> None:
+    monkeypatch.setenv("FICTORA_DRAMA_GENERATION_SESSION_ID", " pick-me ")
+    assert ProductionState.new_session_id("desk") == "pick-me"
+    monkeypatch.delenv("FICTORA_DRAMA_GENERATION_SESSION_ID")
+    assert ProductionState.new_session_id("desk").startswith("content-ops-desk-")

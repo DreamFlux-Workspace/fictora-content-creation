@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import uuid
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
@@ -138,10 +139,19 @@ class ProductionState:
 
     @staticmethod
     def new_session_id(desk_slug: str) -> str:
-        """Return a stable-enough session id for one desk."""
+        """Return the session id for a new desk: ``FICTORA_DRAMA_GENERATION_SESSION_ID`` when set, else a fresh one."""
 
+        chosen = env_session_id()
+        if chosen:
+            return chosen
         slug = desk_slug.replace("/", "-")[:24]
         return f"content-ops-{slug}-{uuid.uuid4().hex[:8]}"
+
+
+def env_session_id() -> str | None:
+    """The operator's ``FICTORA_DRAMA_GENERATION_SESSION_ID``, or ``None`` when unset or blank."""
+
+    return (os.environ.get("FICTORA_DRAMA_GENERATION_SESSION_ID") or "").strip() or None
 
 
 def production_path(desk: Path) -> Path:

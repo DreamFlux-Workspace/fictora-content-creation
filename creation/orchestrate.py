@@ -133,6 +133,7 @@ from creation.production_state import (
     ProductionState,
     api_dir_for_episode,
     ensure_production,
+    env_session_id,
     load_production,
     paid_key_prefix,
     production_path,
@@ -350,8 +351,15 @@ VIDEO_LANES_PATH = "/v1/video-lanes"
 """The server's video models (``[{lane_id, label, note, servable, default, endpoint_ids}]``)."""
 
 
-def fetch_video_lanes() -> list[dict[str, Any]] | None:
+def fetch_video_lanes(session_id: str | None = None) -> list[dict[str, Any]] | None:
     """Read the server's video lane list. One authenticated GET; spends nothing.
+
+    Asks as ``session_id``, else the operator's ``FICTORA_DRAMA_GENERATION_SESSION_ID``.
+
+    Parameters
+    ----------
+    session_id
+        The desk session to ask as; ``None`` for the operator's env session or a fresh one.
 
     Returns
     -------
@@ -362,7 +370,12 @@ def fetch_video_lanes() -> list[dict[str, Any]] | None:
     """
 
     base, token = load_drama_api_credentials(_repo_root())
-    probe = DramaApiRunSession(base_url=base, token=token, out_dir=_repo_root())
+    probe = DramaApiRunSession(
+        base_url=base,
+        token=token,
+        out_dir=_repo_root(),
+        session_id=session_id or env_session_id(),
+    )
     try:
         status, body = probe.get_optional(VIDEO_LANES_PATH)
     except httpx.TransportError:
@@ -417,7 +430,9 @@ def video_lane_refusal(lane_id: str, rows: list[dict[str, Any]] | None) -> str |
     return f"video lane {lane_id!r} is not one the server offers. Lanes you can use: {names}."
 
 
-def resolve_video_lane(lane_id: str | None) -> str | None:
+def resolve_video_lane(
+    lane_id: str | None, session_id: str | None = None
+) -> str | None:
     """Check ``--video-lane`` against the server's lane list before anything is made.
 
     ``None`` (no flag) is returned as is, without asking the server.
@@ -430,7 +445,7 @@ def resolve_video_lane(lane_id: str | None) -> str | None:
 
     if not lane_id:
         return None
-    refusal = video_lane_refusal(lane_id, fetch_video_lanes())
+    refusal = video_lane_refusal(lane_id, fetch_video_lanes(session_id))
     if refusal:
         raise RuntimeError(refusal)
     return lane_id
