@@ -125,13 +125,18 @@ class DramaApiRunSession:
         """Write one JSON artefact under ``out_dir``."""
         save_json(self.out / name, payload)
 
-    def _read(self, path: str) -> httpx.Response:
+    def _read(
+        self, path: str, *, attempts: int | None = None, timeout: float | None = None
+    ) -> httpx.Response:
         """GET ``path``, asking again on 502/503/504 or a dropped connection (a read is safe to repeat)."""
 
         url = self.url(path)
+        retries = {} if attempts is None else {"attempts": attempts}
+        request = {} if timeout is None else {"timeout": timeout}
         return send_with_retries(
-            lambda: self.client.get(url, headers=self.headers(read=True)),
+            lambda: self.client.get(url, headers=self.headers(read=True), **request),
             sleep=self.sleep,
+            **retries,
         )
 
     def _ok(self, response: httpx.Response) -> dict[str, Any]:
@@ -179,20 +184,26 @@ class DramaApiRunSession:
         """GET a drama API path and return JSON (502/503/504 and drops are asked again first)."""
         return self._ok(self._read(path))
 
-    def get_optional(self, path: str) -> tuple[int, Any]:
+    def get_optional(
+        self, path: str, *, attempts: int | None = None, timeout: float | None = None
+    ) -> tuple[int, Any]:
         """GET a drama API path without raising on an error status.
 
         Parameters
         ----------
         path
             Drama API path.
+        attempts
+            Tries in all; the shared retry policy when ``None``.
+        timeout
+            Request timeout in seconds; the client's when ``None``.
 
         Returns
         -------
         tuple[int, Any]
             HTTP status and the parsed JSON body (text when it is not JSON).
         """
-        response = self._read(path)
+        response = self._read(path, attempts=attempts, timeout=timeout)
         try:
             body: Any = response.json()
         except ValueError:
