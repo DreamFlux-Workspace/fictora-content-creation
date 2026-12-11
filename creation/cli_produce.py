@@ -51,7 +51,7 @@ from creation.orchestrate import (
     status_message,
 )
 from creation.production_config import load_production_config, save_production_config
-from creation.production_state import ProductionState, load_production
+from creation.production_state import ProductionState, load_production, production_path
 from creation.rules_epoch import (
     CURRENT_EPOCH,
     EPOCH_CHOICES,
@@ -755,7 +755,12 @@ def _run_command(args: argparse.Namespace) -> int:
             return 0
         if args.command == "bind":
             prompt = text_or_file(args.prompt, flag="--prompt")
-            resolve_video_lane(args.video_lane)
+            resolve_video_lane(
+                args.video_lane,
+                load_production(args.desk).session_id
+                if production_path(args.desk).is_file()
+                else None,
+            )
             preset_id, video_lane = bound_preset_and_lane(
                 args.desk, preset_id=args.preset_id, video_lane=args.video_lane
             )
