@@ -589,6 +589,7 @@ def test_a_desk_saved_on_wan_films_a_moved_story_with_no_lane_so_the_server_pick
 
     assert api30.posted(ESTIMATE) == [{"spine_version": "v5", "episode_ids": ["ep_02"]}]
     assert "model_overrides" not in api30.posted(VIDEO)[0]
+    assert load_production(desk30).video_lane == "happywan"
 
 
 # --- An older deploy --------------------------------------------------------------------------------
