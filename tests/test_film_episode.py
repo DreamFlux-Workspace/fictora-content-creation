@@ -112,8 +112,6 @@ def _take_two_of_episode_two(api: FakeApi) -> None:
 
 
 def _episode_two_filmed(api: FakeApi) -> None:
-    """The server films both takes of episode 2."""
-
     api.routes[("POST", VIDEO)] = {"job_id": "job_video_7"}
     api.routes[("GET", "/v1/jobs/job_video_7")] = {
         "status": "completed",
