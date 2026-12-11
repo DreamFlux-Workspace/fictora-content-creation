@@ -5,7 +5,7 @@ server's ``GET /v1/video-lanes``, price lines use the estimate's
 ``lane_label`` / ``take_line`` when the server sends them, a lane the kit's
 table does not know is never priced with a local-table alarm, the thoughts
 pre-check follows the server's ``locked_voices_required`` flag, and a
-``409 video_lane_locked`` says what to do. Every new field is optional: an
+``409 video_lane_locked`` says the kit follows the server's model. Every new field is optional: an
 older server gets today's behaviour.
 """
 
@@ -17,7 +17,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from creation import prices
-from creation.harness.http_util import VIDEO_LANE_LOCKED_FIX, api_error_text
+from creation.harness.http_util import api_error_text
 from creation.orchestrate import lane_rate_words, price_estimate, video_lane_refusal
 from creation.production_state import (
     ProductionState,
@@ -150,18 +150,27 @@ def test_the_server_label_is_saved_only_when_sent(tmp_path: Path) -> None:
     assert load_production(tmp_path).video_lane_label == "Wan 3.0"
 
 
-def test_a_locked_lane_refusal_keeps_the_servers_words_and_says_what_to_do() -> None:
+def test_a_locked_lane_refusal_says_the_kit_follows_the_servers_model_not_to_re_bind() -> (
+    None
+):
     body = {
         "error": {
             "code": "video_lane_locked",
-            "message": "This story was filmed on H3 Max Turbo; it keeps that model.",
+            "message": "This story keeps its video model so voices and faces stay the same.",
+            "details": {
+                "requested": "wan-3.0",
+                "requested_family": "wan_3_0",
+                "filmed_family": "wan_3_0",
+                "story_lane": "wan-3.0",
+            },
         }
     }
 
     text = api_error_text(body)
 
-    assert "This story was filmed on H3 Max Turbo; it keeps that model." in text
-    assert VIDEO_LANE_LOCKED_FIX in text
+    assert "keeps its video model so voices and faces stay the same." in text
+    assert "filming again follows the server's model" in text
+    assert "Do not re-bind the desk with --video-lane" in text
 
 
 class _VoiceApi:

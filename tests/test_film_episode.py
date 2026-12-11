@@ -111,6 +111,25 @@ def _take_two_of_episode_two(api: FakeApi) -> None:
     }
 
 
+def _episode_two_filmed(api: FakeApi) -> None:
+    """The server films both takes of episode 2."""
+
+    api.routes[("POST", VIDEO)] = {"job_id": "job_video_7"}
+    api.routes[("GET", "/v1/jobs/job_video_7")] = {
+        "status": "completed",
+        "progress": 100,
+        "depends_on": ["job_a", "job_b"],
+    }
+    for job, index in (("job_a", 1), ("job_b", 2)):
+        api.routes[("GET", f"/v1/jobs/{job}")] = {
+            "status": "completed",
+            "episode_ids": ["ep_02"],
+            "relation": {"id": f"scene_ep_02_set0{index}"},
+            "result": {"video": {"url": f"https://r2.example/ep2-t{index}.mp4"}},
+        }
+        api.routes[("GET", f"/v1/jobs/{job}/take-facts")] = {"take_facts": {}}
+
+
 def _filmed_once(desk: Path, episode: int = 2) -> None:
     for take_id in ("t1", "t2"):
         record_filmed(desk, episode=episode, take_id=take_id)
@@ -540,20 +559,7 @@ def test_film_episode_n_sends_episode_ordinal_and_no_take(
     text = run_film(desk30, episode=2)
     assert api30.posted(ESTIMATE) == [{"spine_version": "v5", "episode_ids": ["ep_02"]}]
     assert "episode 2 alone (2 take(s))" in text
-    api30.routes[("POST", VIDEO)] = {"job_id": "job_video_7"}
-    api30.routes[("GET", "/v1/jobs/job_video_7")] = {
-        "status": "completed",
-        "progress": 100,
-        "depends_on": ["job_a", "job_b"],
-    }
-    for job, index in (("job_a", 1), ("job_b", 2)):
-        api30.routes[("GET", f"/v1/jobs/{job}")] = {
-            "status": "completed",
-            "episode_ids": ["ep_02"],
-            "relation": {"id": f"scene_ep_02_set0{index}"},
-            "result": {"video": {"url": f"https://r2.example/ep2-t{index}.mp4"}},
-        }
-        api30.routes[("GET", f"/v1/jobs/{job}/take-facts")] = {"take_facts": {}}
+    _episode_two_filmed(api30)
 
     run_film(desk30, episode=2, confirm_spend=True)
 
@@ -561,6 +567,30 @@ def test_film_episode_n_sends_episode_ordinal_and_no_take(
     assert (body["episode_count"], body["episode_ordinal"]) == (2, 2)
     assert "reroll_take_index" not in body and "seed_attempt" not in body
     assert load_production(desk30).phase == "complete"
+
+
+def test_a_desk_saved_on_wan_films_a_moved_story_with_no_lane_so_the_server_picks(
+    desk30: Path, api30: FakeApi
+) -> None:
+    state = load_production(desk30)
+    state.video_lane = "wan-3.0"
+    save_production(desk30, state)
+    api30.spine_doc = {
+        **api30.spine_doc,
+        "video_lane": "happywan",
+        "video_model_choice": "continue",
+    }
+    set_phase(desk30, "wait_spend")
+    api30.routes[("POST", ESTIMATE)] = {
+        "cost_estimate": {"total_usd": "2.40", "takes": 2}
+    }
+    run_film(desk30, episode=2)
+    _episode_two_filmed(api30)
+
+    run_film(desk30, episode=2, confirm_spend=True)
+
+    assert api30.posted(ESTIMATE) == [{"spine_version": "v5", "episode_ids": ["ep_02"]}]
+    assert "model_overrides" not in api30.posted(VIDEO)[0]
 
 
 # --- An older deploy --------------------------------------------------------------------------------

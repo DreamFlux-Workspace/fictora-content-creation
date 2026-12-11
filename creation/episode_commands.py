@@ -6153,7 +6153,6 @@ def run_redraw_board(
             spine=spine,
             preset_id=state.preset_id,
             preset_version=state.preset_version,
-            video_lane=state.video_lane,
             extra=extra,
         )
         regenerate_path = f"/v1/spines/{state.spine_id}/episodes/{episode}/boards/{set_index}/regenerate"
@@ -6196,7 +6195,6 @@ def run_redraw_board(
                 spine=spine,
                 preset_id=state.preset_id,
                 preset_version=state.preset_version,
-                video_lane=state.video_lane,
                 extra=extra,
             )
             terminal = run_unit(
@@ -6964,7 +6962,6 @@ def run_redraw_plate_with_note(
                 spine=spine,
                 preset_id=state.preset_id,
                 preset_version=state.preset_version,
-                video_lane=state.video_lane,
             )
             if fresh:
                 body[FRESH_FIELD] = True
@@ -7693,7 +7690,6 @@ def _run_film(
         preset_version=state.preset_version,
         caption_style=server_style or SERVER_HOUSE_CAPTION_STYLE,
         api_captions=server_style is not None,
-        video_lane=state.video_lane,
         clip_duration_seconds=cfg.clip_duration_seconds,
         episode=episode,
         reroll_take_index=take_index,

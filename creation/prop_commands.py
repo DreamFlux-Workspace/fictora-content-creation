@@ -498,7 +498,6 @@ def run_redraw_prop(
                 spine=spine,
                 preset_id=state.preset_id,
                 preset_version=state.preset_version,
-                video_lane=state.video_lane,
             )
             try:
                 terminal = run_unit(
