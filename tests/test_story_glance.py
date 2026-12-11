@@ -17,12 +17,33 @@ GLANCE: dict[str, Any] = {
     "total_minutes": 30.0,
     "show_length_minutes": 30,
     "parts": [
-        {"part_id": "p1", "title": "Part 1", "name": "The empty flat", "first_episode": 1, "last_episode": 10,
-         "line": "She finds the parcels are not random.", "state": "done"},
-        {"part_id": "p2", "title": "Part 2", "name": "Who sends them", "first_episode": 11, "last_episode": 20,
-         "line": "The senders close in.", "state": "now"},
-        {"part_id": "p3", "title": "Part 3", "name": "The last parcel", "first_episode": 21, "last_episode": 30,
-         "line": "She delivers the last one herself.", "state": "later"},
+        {
+            "part_id": "p1",
+            "title": "Part 1",
+            "name": "The empty flat",
+            "first_episode": 1,
+            "last_episode": 10,
+            "line": "She finds the parcels are not random.",
+            "state": "done",
+        },
+        {
+            "part_id": "p2",
+            "title": "Part 2",
+            "name": "Who sends them",
+            "first_episode": 11,
+            "last_episode": 20,
+            "line": "The senders close in.",
+            "state": "now",
+        },
+        {
+            "part_id": "p3",
+            "title": "Part 3",
+            "name": "The last parcel",
+            "first_episode": 21,
+            "last_episode": 30,
+            "line": "She delivers the last one herself.",
+            "state": "later",
+        },
     ],
     "current_episode": 12,
     "next_episodes": [
@@ -30,13 +51,22 @@ GLANCE: dict[str, Any] = {
         {"ordinal": 13, "line": "inside: her own keys", "state": "planned"},
     ],
     "made_episodes": [
-        {"ordinal": n, "episode_id": f"e{n}", "line": f"line {n}", "part_id": "p1", "thumbnail_url": None}
+        {
+            "ordinal": n,
+            "episode_id": f"e{n}",
+            "line": f"line {n}",
+            "part_id": "p1",
+            "thumbnail_url": None,
+        }
         for n in range(1, 12)
     ],
     "episode_brief": {
-        "ordinal": 12, "part_title": "Part 2", "part_name": "Who sends them",
+        "ordinal": 12,
+        "part_title": "Part 2",
+        "part_name": "Who sends them",
         "must_land": "She reads the label and sees her own name.",
-        "before": "She finds the empty flat's door ajar.", "after": "She hides the label from her boss.",
+        "before": "She finds the empty flat's door ajar.",
+        "after": "She hides the label from her boss.",
     },
     "plan_update": None,
     "words": {},
@@ -58,7 +88,9 @@ class _Run:
         return self.status, self.body
 
 
-def test_the_glance_prints_the_story_parts_and_what_the_episode_has_to_land(capsys) -> None:
+def test_the_glance_prints_the_story_parts_and_what_the_episode_has_to_land(
+    capsys,
+) -> None:
     run = _Run(200, GLANCE)
 
     assert print_story_glance(run, "sp1", 12)
@@ -68,13 +100,22 @@ def test_the_glance_prints_the_story_parts_and_what_the_episode_has_to_land(caps
     err = capsys.readouterr().err.splitlines()
     assert err[0] == "YOUR STORY · 30 episodes × 60 s · about 30 min"
     assert err[1].startswith("A night courier")
-    assert "✓ Part 1  The empty flat  (Ep 1–10)  She finds the parcels are not random." in err
+    assert (
+        "✓ Part 1  The empty flat  (Ep 1–10)  She finds the parcels are not random."
+        in err
+    )
     assert "▶ Part 2  Who sends them  (Ep 11–20)  The senders close in." in err
-    assert "· Part 3  The last parcel  (Ep 21–30)  She delivers the last one herself." in err
+    assert (
+        "· Part 3  The last parcel  (Ep 21–30)  She delivers the last one herself."
+        in err
+    )
     assert "✓ Ep 1–11 made" in err
     assert "▶ Ep 12  the newest label has her own name" in err
     assert "· Ep 13  inside: her own keys" in err
-    assert err[err.index("THIS EPISODE HAS TO LAND") + 1] == "She reads the label and sees her own name."
+    assert (
+        err[err.index("THIS EPISODE HAS TO LAND") + 1]
+        == "She reads the label and sees her own name."
+    )
     assert "Before: She finds the empty flat's door ajar." in err
 
 
@@ -102,8 +143,21 @@ def test_the_whole_block_uses_the_servers_words() -> None:
 
 
 def test_missing_numbers_never_print_none() -> None:
-    bare = {**GLANCE, "planned_episode_count": None, "episode_seconds": None, "total_minutes": None}
-    bare["parts"] = [{"title": "Part 1", "name": "A", "first_episode": None, "last_episode": None, "state": "now"}]
+    bare = {
+        **GLANCE,
+        "planned_episode_count": None,
+        "episode_seconds": None,
+        "total_minutes": None,
+    }
+    bare["parts"] = [
+        {
+            "title": "Part 1",
+            "name": "A",
+            "first_episode": None,
+            "last_episode": None,
+            "state": "now",
+        }
+    ]
     bare["next_episodes"] = [{"ordinal": None, "line": "x"}]
 
     lines = glance_lines(bare)
@@ -133,7 +187,9 @@ def test_a_glance_that_cannot_be_built_prints_nothing(capsys) -> None:
 
 
 @pytest.mark.parametrize("failure", ["busy", "timeout"])
-def test_a_busy_server_or_timeout_answers_fast_without_retry(failure: str, tmp_path) -> None:
+def test_a_busy_server_or_timeout_answers_fast_without_retry(
+    failure: str, tmp_path
+) -> None:
     import httpx
 
     from creation.harness.session import DramaApiRunSession
@@ -147,7 +203,9 @@ def test_a_busy_server_or_timeout_answers_fast_without_retry(failure: str, tmp_p
         return httpx.Response(503, json={"detail": "busy"})
 
     waits: list[float] = []
-    run = DramaApiRunSession(base_url="http://x", token="t", out_dir=tmp_path, sleep=waits.append)
+    run = DramaApiRunSession(
+        base_url="http://x", token="t", out_dir=tmp_path, sleep=waits.append
+    )
     run.client = httpx.Client(transport=httpx.MockTransport(handler))
 
     assert story_glance.fetch_glance(run, "sp1", 12) is None
@@ -156,7 +214,9 @@ def test_a_busy_server_or_timeout_answers_fast_without_retry(failure: str, tmp_p
 
 
 def test_the_servers_own_headings_replace_the_defaults() -> None:
-    lines = glance_lines({**GLANCE, "words": {"land_heading": "MUST LAND", "story_heading": "THE SHOW"}})
+    lines = glance_lines(
+        {**GLANCE, "words": {"land_heading": "MUST LAND", "story_heading": "THE SHOW"}}
+    )
 
     assert lines[0].startswith("THE SHOW · ")
     assert "MUST LAND" in lines
@@ -184,9 +244,16 @@ def test_a_lost_connection_or_odd_answer_prints_nothing(capsys) -> None:
     assert out.out == out.err == ""
 
 
-def test_status_carries_the_glance_and_survives_a_missing_route(tmp_path, monkeypatch, capsys) -> None:
+def test_status_carries_the_glance_and_survives_a_missing_route(
+    tmp_path, monkeypatch, capsys
+) -> None:
     state = ProductionState(
-        session_id="s1", prompt="p", preset_id="pre", preset_version="1", spine_id="sp1", episode_ordinal=12
+        session_id="s1",
+        prompt="p",
+        preset_id="pre",
+        preset_version="1",
+        spine_id="sp1",
+        episode_ordinal=12,
     )
     save_production(tmp_path, state)
 
@@ -208,9 +275,16 @@ def test_status_carries_the_glance_and_survives_a_missing_route(tmp_path, monkey
     assert capsys.readouterr().err == ""
 
 
-def test_a_glance_failure_never_blames_the_video_lane(tmp_path, monkeypatch, capsys) -> None:
+def test_a_glance_failure_never_blames_the_video_lane(
+    tmp_path, monkeypatch, capsys
+) -> None:
     state = ProductionState(
-        session_id="s1", prompt="p", preset_id="pre", preset_version="1", spine_id="sp1", episode_ordinal=12
+        session_id="s1",
+        prompt="p",
+        preset_id="pre",
+        preset_version="1",
+        spine_id="sp1",
+        episode_ordinal=12,
     )
     save_production(tmp_path, state)
 
@@ -220,6 +294,8 @@ def test_a_glance_failure_never_blames_the_video_lane(tmp_path, monkeypatch, cap
         def spine(self, spine_id: str) -> dict[str, Any]:
             return {}
 
-    monkeypatch.setattr(orchestrate, "_open_run", lambda desk, st: _Spine(200, {"parts": [None]}))
+    monkeypatch.setattr(
+        orchestrate, "_open_run", lambda desk, st: _Spine(200, {"parts": [None]})
+    )
     assert "spine=sp1" in orchestrate.status_message(tmp_path)
     assert "video lane" not in capsys.readouterr().err

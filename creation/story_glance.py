@@ -22,7 +22,9 @@ def fetch_glance(run: Any, spine_id: str, episode: int) -> dict[str, Any] | None
 
     try:
         status, body = run.get_optional(
-            f"/v1/spines/{spine_id}/story-glance?episode={episode}", attempts=1, timeout=READ_TIMEOUT_SECONDS
+            f"/v1/spines/{spine_id}/story-glance?episode={episode}",
+            attempts=1,
+            timeout=READ_TIMEOUT_SECONDS,
         )
     except Exception as exc:
         LOG.info("story glance not read: %s", exc)
@@ -95,15 +97,28 @@ def glance_lines(glance: Mapping[str, Any]) -> list[str]:
         if part.get("line"):
             text += f"  {part['line']}"
         lines.append(f"{MARKS.get(state, '·')} {text}")
-    made = [row["ordinal"] for row in glance.get("made_episodes") or [] if isinstance(row.get("ordinal"), int)]
+    made = [
+        row["ordinal"]
+        for row in glance.get("made_episodes") or []
+        if isinstance(row.get("ordinal"), int)
+    ]
     if made:
         lines.append(
-            "✓ " + _fill(words, "made_line", "Ep {first}–{last} made", first=min(made), last=max(made))
+            "✓ "
+            + _fill(
+                words,
+                "made_line",
+                "Ep {first}–{last} made",
+                first=min(made),
+                last=max(made),
+            )
         )
     for row in glance.get("next_episodes") or []:
         short = _span(words, row.get("ordinal"), row.get("ordinal"))
         if short:
-            lines.append(f"{MARKS.get(row.get('state'), '·')} {short}  {row.get('line') or ''}".rstrip())
+            lines.append(
+                f"{MARKS.get(row.get('state'), '·')} {short}  {row.get('line') or ''}".rstrip()
+            )
     brief = glance.get("episode_brief")
     if isinstance(brief, Mapping):
         lines += ["", heading("land"), str(brief.get("must_land") or "")]
