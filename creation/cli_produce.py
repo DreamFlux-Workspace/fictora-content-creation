@@ -67,6 +67,7 @@ from creation.recover import (
     retry_failed_step,
 )
 from creation.setup_check import run_setup_check
+from creation.video_model import TARGETS, run_video_model
 from creation.shared_spine import shared_spine_refusal
 from creation.story_start import (
     ReplayRefused,
@@ -593,6 +594,20 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--as", dest="email", required=True, metavar="EMAIL", help="Your admin email."
     )
 
+    video_model = sub.add_parser(
+        "video-model",
+        help="Move a story that films on HappyWan to Wan 3.0, once. The server decides and keeps the answer: "
+        "new takes and episodes film on Wan 3.0, takes already made stay as they are. Free. Exit 0 = done; exit 2 = refused.",
+    )
+    video_model.add_argument("--story", required=True, help="The story id.")
+    video_model.add_argument("--to", required=True, choices=sorted(TARGETS))
+    video_model.add_argument(
+        "--desk",
+        type=Path,
+        default=None,
+        help="Send as this desk's session (the story's owner session).",
+    )
+
     sub.add_parser(
         "setup-check",
         help="Is this laptop ready? API token set and accepted, ffmpeg/ffprobe with libass and the kit's filters, "
@@ -652,6 +667,8 @@ def _run_command(args: argparse.Namespace) -> int:
 
     if args.command == "setup-check":
         return run_setup_check()
+    if args.command == "video-model":
+        return run_video_model(args.story, args.to, desk=args.desk)
     if args.command == "music-switch":
         from creation.music_switch import run_music_switch
 

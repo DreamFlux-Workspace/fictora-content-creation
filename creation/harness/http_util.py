@@ -351,7 +351,8 @@ VIDEO_LANE_LOCKED = "video_lane_locked"
 VIDEO_LANE_LOCKED_FIX = (
     "Nothing was filmed or charged. The server picks this story's video model, and this kit sends "
     "none for a story that already exists, so filming again follows the server's model. Do not "
-    "re-bind the desk with --video-lane; start a new story to film on another model."
+    "re-bind the desk with --video-lane. A story on HappyWan moves to Wan 3.0 with "
+    "`fictora-produce video-model --story ID --to wan-3-0`; any other change needs a new story."
 )
 
 
