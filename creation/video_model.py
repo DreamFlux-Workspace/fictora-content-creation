@@ -1,84 +1,85 @@
 from __future__ import annotations
 
 import sys
-import uuid
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, TextIO
 from urllib.parse import quote
 
-from creation.attach_story import open_session
-from creation.harness.http_util import envelope_error
+import httpx
 
-NOT_DONE = 2
+from creation.attach_story import open_session
+from creation.harness.http_util import api_error_text, envelope_error
+from creation.music_switch import NOT_DONE
+from creation.production_state import load_production
+
+#: The kit's spelling of the one target the server's endpoint accepts.
 TARGETS = {"wan-3-0": "wan_3_0"}
+NOT_OWNER_HINT = (
+    "Only the story's owner can move it. A desk made with start or bind owns its story; "
+    "a story attached from the creator app moves from the app."
+)
 
 
 def video_model_path(story_id: str) -> str:
     return f"/v1/stories/{quote(story_id, safe='')}/video-model"
 
 
-def refusal_text(status: int, body: Any) -> str:
-    error = envelope_error(body)
-    if error and (error.get("message") or error.get("code")):
-        message = str(error.get("message") or "")
-        code = str(error.get("code") or "")
-        return f"{message} ({code})" if message and code else message or code
-    return f"HTTP {status}: {str(body)[:200]}"
-
-
 def run_video_model(
-    story_id: str,
+    desk: Path,
     target: str,
     *,
-    desk: Path | None = None,
     opener: Callable[[str, Path], Any] | None = None,
     out: TextIO | None = None,
     err: TextIO | None = None,
 ) -> int:
-    """Send ``POST /v1/stories/{id}/video-model`` and print the server's toast and lane.
+    """Ask the server to move the desk's story to another video model and print its answer.
 
     Parameters
     ----------
-    story_id
-        The story (spine) id.
+    desk
+        The desk; its saved session must own the story.
     target
         A key of ``TARGETS``.
-    desk
-        A desk whose saved session is the caller; a fresh session when ``None``.
     opener
         ``(session_id, out_dir) -> session``; ``open_session`` by default.
     out
-        Where the toast and lane are printed.
+        Where the server's toast and lane are printed.
     err
         Where a refusal is printed.
 
     Returns
     -------
     int
-        ``0`` when the server answered, ``2`` when it refused.
+        ``0`` when the server moved the story, ``2`` otherwise.
     """
 
     out = out or sys.stdout
     err = err or sys.stderr
-    if desk is not None:
-        from creation.production_state import load_production
-
-        session_id = load_production(desk.expanduser().resolve()).session_id
-    else:
-        session_id = f"content-ops-video-model-{uuid.uuid4().hex[:8]}"
-    session = (opener or open_session)(session_id, Path.cwd())
+    try:
+        state = load_production(desk.expanduser().resolve())
+    except (FileNotFoundError, ValueError) as exc:
+        print(f"{desk} is not a desk: {exc}. Nothing was sent.", file=err)
+        return NOT_DONE
+    if not state.spine_id:
+        print(f"{desk} has no story yet. Nothing was sent.", file=err)
+        return NOT_DONE
+    session = (opener or open_session)(state.session_id, desk / "api")
     try:
         status, body = session.post_optional(
-            video_model_path(story_id), {"video_model": TARGETS[target]}
+            video_model_path(state.spine_id), {"video_model": TARGETS[target]}
         )
+    except httpx.HTTPError as exc:
+        print(f"The server could not be reached: {exc}", file=err)
+        return NOT_DONE
     finally:
         session.client.close()
-    if status >= 300 or not isinstance(body, Mapping):
-        print(refusal_text(status, body), file=err)
+    if status >= 300 or not isinstance(body, Mapping) or not body.get("video_lane"):
+        print(f"HTTP {status}: {api_error_text(body)}", file=err)
+        if (envelope_error(body) or {}).get("code") == "story_not_found":
+            print(NOT_OWNER_HINT, file=err)
         return NOT_DONE
     if body.get("toast"):
         print(body["toast"], file=out)
-    if body.get("video_lane"):
-        print(f"Video lane: {body['video_lane']}", file=out)
+    print(f"Video lane: {body['video_lane']}", file=out)
     return 0

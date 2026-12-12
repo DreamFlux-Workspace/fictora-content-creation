@@ -25,21 +25,20 @@ from creation.cli_post import (
     add_caption_style_arg,
     add_post_parsers,
     add_retired_flags,
-    retired_refusal,
     dispatch_post,
+    retired_refusal,
 )
 from creation.cli_text import HELP_SUFFIX, force_utf8_output, text_or_file
-from creation.harness_flags import harness_flags_text
-from creation.gate_tools import POST_GATE, wrong_tool_for_gate
 from creation.episode_commands import (
     EPISODE_COMMANDS,
     add_episode_parsers,
     dispatch_episode,
     run_approve_look,
 )
+from creation.gate_tools import POST_GATE, wrong_tool_for_gate
+from creation.harness_flags import harness_flags_text
 from creation.line_fit import add_line_fit_parser, dispatch_line_fit
 from creation.narrator_cast import add_narrator_answer_args, interactive_ask
-from creation.plan_prompt import narrator_warning
 from creation.ops.folder import DEFAULT_RUN_PARENT
 from creation.orchestrate import (
     approve_gate,
@@ -50,8 +49,15 @@ from creation.orchestrate import (
     run_step,
     status_message,
 )
+from creation.plan_prompt import narrator_warning
 from creation.production_config import load_production_config, save_production_config
 from creation.production_state import ProductionState, load_production, production_path
+from creation.recover import (
+    RETRYABLE_STEPS,
+    cancel_video_job,
+    prepare_video_retry,
+    retry_failed_step,
+)
 from creation.rules_epoch import (
     CURRENT_EPOCH,
     EPOCH_CHOICES,
@@ -59,15 +65,7 @@ from creation.rules_epoch import (
     run_continuing_fixes,
     run_rules_epoch,
 )
-from creation.stylised_only import NOTICE_KINDS
-from creation.recover import (
-    RETRYABLE_STEPS,
-    cancel_video_job,
-    prepare_video_retry,
-    retry_failed_step,
-)
 from creation.setup_check import run_setup_check
-from creation.video_model import TARGETS, run_video_model
 from creation.shared_spine import shared_spine_refusal
 from creation.story_start import (
     ReplayRefused,
@@ -77,6 +75,8 @@ from creation.story_start import (
     start_new_desk,
     start_replay,
 )
+from creation.stylised_only import NOTICE_KINDS
+from creation.video_model import TARGETS
 
 
 def _warn_if_no_local_ffmpeg() -> None:
@@ -599,14 +599,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="Move a story that films on HappyWan to Wan 3.0, once. The server decides and keeps the answer: "
         "new takes and episodes film on Wan 3.0, takes already made stay as they are. Free. Exit 0 = done; exit 2 = refused.",
     )
-    video_model.add_argument("--story", required=True, help="The story id.")
-    video_model.add_argument("--to", required=True, choices=sorted(TARGETS))
     video_model.add_argument(
         "--desk",
         type=Path,
-        default=None,
-        help="Send as this desk's session (the story's owner session).",
+        required=True,
+        help="The desk whose story moves. Its session must own the story (a desk made with start or bind).",
     )
+    video_model.add_argument("--to", required=True, choices=sorted(TARGETS))
 
     sub.add_parser(
         "setup-check",
@@ -668,7 +667,9 @@ def _run_command(args: argparse.Namespace) -> int:
     if args.command == "setup-check":
         return run_setup_check()
     if args.command == "video-model":
-        return run_video_model(args.story, args.to, desk=args.desk)
+        from creation.video_model import run_video_model
+
+        return run_video_model(args.desk, args.to)
     if args.command == "music-switch":
         from creation.music_switch import run_music_switch
 

@@ -112,6 +112,7 @@ Every `CONFIRM` line in the plan (a gate the old desk never recorded, an unfinis
 | `soften`, `freeze`, `trim`, `tempo` | `P` with the same name, on `--desk D --episode N --take tK`; all are saved on the server. `deboard` is gone: the server cuts the board frames itself |
 | `join --part t1 --part t2 …` | `P join --desk D --episode N` (or `--episodes 1 2 3`); the server joins the takes in take order |
 | `preflight`, `status`, `spend`, `estimate`, `handoff`, `filmed`, `verdict`, `next-path` | `O` with the same name |
+| (move a story to another video model) | `P video-model --desk D --to wan-3-0`: a story on HappyWan moves to Wan 3.0 once; the server decides and keeps the answer. New takes and episodes film on Wan 3.0, episodes already made keep their model. Free. Only the desk that made the story (start or bind) owns it |
 | (list presets) | `P presets` (published preset ids, newest version, name; spends nothing) |
 | `sync-repo`, `setup-check` | `P setup-check` (token, ffmpeg + libass, filters, Arial caption-face warning, Python, uv) |
 
