@@ -1,5 +1,3 @@
-"""``video-model`` sends one request and prints only the server's words."""
-
 from __future__ import annotations
 
 import io

@@ -1,10 +1,3 @@
-"""``fictora-produce video-model``: ask the server to move a HappyWan story to Wan 3.0.
-
-The server decides everything (who may, whether the story is on HappyWan, whether a
-film run is busy) and keeps the answer. The kit sends the one request and prints
-the server's own words.
-"""
-
 from __future__ import annotations
 
 import sys
@@ -18,19 +11,14 @@ from creation.attach_story import open_session
 from creation.harness.http_util import envelope_error
 
 NOT_DONE = 2
-#: Flag value to the ``video_model`` the server's route accepts.
 TARGETS = {"wan-3-0": "wan_3_0"}
 
 
 def video_model_path(story_id: str) -> str:
-    """The server route that moves a story's video model."""
-
     return f"/v1/stories/{quote(story_id, safe='')}/video-model"
 
 
 def refusal_text(status: int, body: Any) -> str:
-    """The server's refusal, message and code unchanged."""
-
     error = envelope_error(body)
     if error and (error.get("message") or error.get("code")):
         message = str(error.get("message") or "")
@@ -55,11 +43,11 @@ def run_video_model(
     story_id
         The story (spine) id.
     target
-        A key of :data:`TARGETS`.
+        A key of ``TARGETS``.
     desk
         A desk whose saved session is the caller; a fresh session when ``None``.
     opener
-        ``(session_id, out_dir) -> session``; :func:`open_session` by default.
+        ``(session_id, out_dir) -> session``; ``open_session`` by default.
     out
         Where the toast and lane are printed.
     err
