@@ -69,7 +69,16 @@ GLANCE: dict[str, Any] = {
         "after": "She hides the label from her boss.",
     },
     "plan_update": None,
-    "words": {},
+    "words": {
+        "story_heading": "YOUR STORY",
+        "summary": "30 episodes × 60 s · about 30 min",
+        "episode_range": "Ep {first}–{last}",
+        "episode_short": "Ep {n}",
+        "made_line": "Ep {first}–{last} made",
+        "before_label": "Before",
+        "after_label": "After",
+        "land_heading": "THIS EPISODE HAS TO LAND",
+    },
 }
 
 
@@ -128,6 +137,8 @@ SERVER_WORDS = {
     "after_label": "Next",
     "state_now": "Now",
     "story_heading": "THE SHOW",
+    "land_heading": "MUST LAND",
+    "expect_heading": "COMING UP",
 }
 
 
@@ -140,15 +151,12 @@ def test_the_whole_block_uses_the_servers_words() -> None:
     assert "▶ Ep. 12  the newest label has her own name" in lines
     assert "Earlier: She finds the empty flat's door ajar." in lines
     assert "Next: She hides the label from her boss." in lines
+    assert "MUST LAND" in lines
+    assert "COMING UP" in lines
 
 
 def test_missing_numbers_never_print_none() -> None:
-    bare = {
-        **GLANCE,
-        "planned_episode_count": None,
-        "episode_seconds": None,
-        "total_minutes": None,
-    }
+    bare = {**GLANCE, "episode_seconds": None}
     bare["parts"] = [
         {
             "title": "Part 1",
@@ -162,15 +170,31 @@ def test_missing_numbers_never_print_none() -> None:
 
     lines = glance_lines(bare)
 
-    assert lines[0] == "YOUR STORY"
     assert "▶ Part 1  A" in lines
     assert not any("None" in line for line in lines)
 
 
-def test_a_broken_template_falls_back() -> None:
-    lines = glance_lines({**GLANCE, "words": {"made_line": "{oops} made"}})
+def test_a_missing_word_prints_nothing_for_its_line() -> None:
+    lines = glance_lines({**GLANCE, "words": {}})
 
-    assert "✓ Ep 1–11 made" in lines
+    assert (
+        lines[0]
+        == "A night courier keeps delivering parcels to an empty flat, until one is addressed to her."
+    )
+    assert "✓ Part 1  The empty flat  She finds the parcels are not random." in lines
+    assert not any("made" in line or line.startswith("▶ Ep") for line in lines)
+    assert not any(line.startswith(("Before", "After")) for line in lines)
+    assert "She reads the label and sees her own name." in lines
+    assert not any(line.isupper() for line in lines)
+
+
+def test_a_broken_template_prints_nothing_for_its_line() -> None:
+    lines = glance_lines(
+        {**GLANCE, "words": {**GLANCE["words"], "made_line": "{oops} made"}}
+    )
+
+    assert not any("made" in line for line in lines)
+    assert lines[0].startswith("YOUR STORY")
 
 
 def test_the_same_block_prints_once_per_process(capsys) -> None:
@@ -213,12 +237,12 @@ def test_a_busy_server_or_timeout_answers_fast_without_retry(
     assert waits == []
 
 
-def test_the_servers_own_headings_replace_the_defaults() -> None:
+def test_only_the_servers_headings_are_printed() -> None:
     lines = glance_lines(
         {**GLANCE, "words": {"land_heading": "MUST LAND", "story_heading": "THE SHOW"}}
     )
 
-    assert lines[0].startswith("THE SHOW · ")
+    assert lines[0] == "THE SHOW"
     assert "MUST LAND" in lines
     assert "THIS EPISODE HAS TO LAND" not in lines
 
