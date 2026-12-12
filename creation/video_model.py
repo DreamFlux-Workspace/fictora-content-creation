@@ -16,13 +16,23 @@ from creation.production_state import load_production
 #: The kit's spelling of the one target the server's endpoint accepts.
 TARGETS = {"wan-3-0": "wan_3_0"}
 NOT_OWNER_HINT = (
-    "Only the story's owner can move it. A desk made with start or bind owns its story; "
-    "a story attached from the creator app moves from the app."
+    "The server found no story this desk owns. Only the owner can move a story: a desk made "
+    "with start or bind owns its story; a story attached from the creator app moves from the app."
 )
 
 
 def video_model_path(story_id: str) -> str:
     return f"/v1/stories/{quote(story_id, safe='')}/video-model"
+
+
+def _story_id(session: Any, spine_id: str) -> tuple[str | None, str]:
+    status, body = session.get_optional(f"/v1/spines/{quote(spine_id, safe='')}")
+    if status >= 300 or not isinstance(body, Mapping):
+        return None, f"HTTP {status}: {api_error_text(body)}"
+    story_id = body.get("story_id")
+    if not story_id:
+        return None, "The server did not name this desk's story. Nothing was sent."
+    return str(story_id), ""
 
 
 def run_video_model(
@@ -66,8 +76,12 @@ def run_video_model(
         return NOT_DONE
     session = (opener or open_session)(state.session_id, desk / "api")
     try:
+        story_id, problem = _story_id(session, state.spine_id)
+        if story_id is None:
+            print(problem, file=err)
+            return NOT_DONE
         status, body = session.post_optional(
-            video_model_path(state.spine_id), {"video_model": TARGETS[target]}
+            video_model_path(story_id), {"video_model": TARGETS[target]}
         )
     except httpx.HTTPError as exc:
         print(f"The server could not be reached: {exc}", file=err)

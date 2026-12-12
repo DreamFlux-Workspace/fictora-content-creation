@@ -13,15 +13,24 @@ from creation.video_model import NOT_OWNER_HINT, run_video_model
 
 class FakeSession:
     def __init__(
-        self, status: int = 200, body: Any = None, raises: Exception | None = None
+        self,
+        status: int = 200,
+        body: Any = None,
+        raises: Exception | None = None,
+        spine: tuple[int, Any] = (200, {"story_id": "story_first spine"}),
     ) -> None:
-        self.status, self.body, self.raises = status, body, raises
+        self.status, self.body, self.raises, self.spine = status, body, raises, spine
+        self.reads: list[str] = []
         self.calls: list[tuple[str, dict[str, Any]]] = []
         self.closed = False
         self.client = self
 
     def close(self) -> None:
         self.closed = True
+
+    def get_optional(self, path: str) -> tuple[int, Any]:
+        self.reads.append(path)
+        return self.spine
 
     def post_optional(self, path: str, body: dict[str, Any]) -> tuple[int, Any]:
         self.calls.append((path, body))
@@ -64,8 +73,9 @@ def test_the_desks_owner_session_moves_its_story_and_prints_the_server_answer(
         "",
     )
     assert sessions == ["owner-session"]
+    assert session.reads == ["/v1/spines/story%201"]
     assert session.calls == [
-        ("/v1/stories/story%201/video-model", {"video_model": "wan_3_0"})
+        ("/v1/stories/story_first%20spine/video-model", {"video_model": "wan_3_0"})
     ]
     assert session.closed
 
@@ -116,3 +126,16 @@ def test_a_folder_that_is_not_a_desk_sends_nothing(tmp_path: Path) -> None:
     assert code == 2
     assert "Nothing was sent" in err
     assert sessions == []
+
+
+def test_the_story_id_comes_from_the_servers_spine_read_or_nothing_is_sent(
+    desk: Path,
+) -> None:
+    session = FakeSession(
+        200, {"video_lane": "wan-3.0"}, spine=(200, {"spine_id": "story 1"})
+    )
+    code, _, err, _ = _run(desk, session)
+    assert code == 2
+    assert "did not name" in err
+    assert session.calls == []
+    assert session.closed
