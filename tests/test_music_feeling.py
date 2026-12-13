@@ -274,3 +274,83 @@ def test_a_locked_answer_from_the_server_says_it_is_decided(
 
     assert len(_posts(api)) == 1
     assert "The music for this episode is already decided." in capsys.readouterr().out
+
+
+def _reordered_view(version: str) -> dict[str, Any]:
+    view = _view(version)
+    view["options"] = [view["options"][3], view["options"][2], *view["options"][:2]]
+    return view
+
+
+def test_a_conflict_resends_the_same_kind_even_when_the_list_was_reordered(
+    desk: Path, api: FakeApi
+) -> None:
+    reads = iter([_view("v1"), _reordered_view("v2")])
+    api.routes[("GET", ROUTE)] = lambda *_: next(reads)
+    answers = iter(
+        [
+            (409, {"error": {"code": "spine_version_conflict"}}),
+            (200, _view("v3", answer={"kind": "suggested", "index": 1})),
+        ]
+    )
+    api.routes[("POST", ROUTE)] = lambda *_: next(answers)
+
+    assert _run(desk, "2") == 0
+
+    assert [b["answer"] for b in _posts(api)] == [
+        {"kind": "suggested", "index": 1},
+        {"kind": "suggested", "index": 1},
+    ]
+
+
+def test_a_conflict_with_the_picked_kind_gone_sends_nothing_more(
+    desk: Path, api: FakeApi, capsys: pytest.CaptureFixture[str]
+) -> None:
+    gone = _view("v2")
+    gone["options"] = [o for o in gone["options"] if o["kind"] != "no_music"]
+    reads = iter([_view("v1"), gone])
+    api.routes[("GET", ROUTE)] = lambda *_: next(reads)
+    api.routes[("POST", ROUTE)] = (409, {"error": {"code": "spine_version_conflict"}})
+
+    assert _run(desk, "3") == 2
+
+    assert len(_posts(api)) == 1
+    assert "no longer offered" in capsys.readouterr().out
+
+
+def test_a_list_without_own_words_describes_no_option_as_taking_words(
+    desk: Path, api: FakeApi, capsys: pytest.CaptureFixture[str]
+) -> None:
+    view = _view()
+    view["options"] = view["options"][:3]
+    api.routes[("GET", ROUTE)] = view
+
+    assert _run(desk) == 0
+    shown = capsys.readouterr().out
+    assert "1|2|3." in shown
+    assert "your own words" not in shown
+
+    assert _run(desk, "1", "some words") == 2
+    assert "no option that takes your own words" in capsys.readouterr().out
+    assert _posts(api) == []
+
+
+def test_own_words_survive_a_conflict_and_a_reordered_list(
+    desk: Path, api: FakeApi
+) -> None:
+    reads = iter([_view("v1"), _reordered_view("v2")])
+    api.routes[("GET", ROUTE)] = lambda *_: next(reads)
+    answers = iter(
+        [
+            (409, {"error": {"code": "spine_version_conflict"}}),
+            (200, _view("v3", answer={"kind": "own_words", "text": "calm"})),
+        ]
+    )
+    api.routes[("POST", ROUTE)] = lambda *_: next(answers)
+
+    assert _run(desk, "4", "calm") == 0
+
+    assert [b["answer"] for b in _posts(api)] == [
+        {"kind": "own_words", "text": "calm"}
+    ] * 2
+    assert [b["spine_version"] for b in _posts(api)] == ["v1", "v2"]

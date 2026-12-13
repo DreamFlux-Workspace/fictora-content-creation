@@ -725,7 +725,7 @@ def add_post_parsers(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -
         "music-feeling",
         help="What this episode's music should feel like, the same question creators get in the app. "
         "With no answer, prints the server's options numbered from 1 in its order, and the saved answer. "
-        'A number picks that option; the last one, Something else, needs your words: N "your own words". '
+        'A number picks that option; the option for your own words needs the words too: N "your own words". '
         "The server keeps the answer and decides when it is locked. Exit 0 = shown or saved; exit 2 = not saved.",
     )
     feeling.add_argument("--desk", type=Path, required=True)
@@ -735,12 +735,12 @@ def add_post_parsers(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -
         type=int,
         nargs="?",
         metavar="N",
-        help="The option's number as the question prints it (the last one takes your words).",
+        help="The option's number as the question prints it (the option for your own words needs the words too).",
     )
     feeling.add_argument(
         "words",
         nargs="?",
-        help='Your own feeling, with the last option: N "warm and hopeful".',
+        help='Your own feeling, with the option that takes your own words: N "warm and hopeful".',
     )
 
     music = sub.add_parser(

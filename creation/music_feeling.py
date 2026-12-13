@@ -56,11 +56,7 @@ def answer_words(view: Mapping[str, Any]) -> str:
     if answer.get("kind") == "server_pick":
         return "music, in a feeling the server picks (New music was asked for with no feeling)"
     for option in _options(view):
-        if option.get("kind") != answer.get("kind"):
-            continue
-        if option.get("kind") == "suggested" and option.get("index") != answer.get(
-            "index"
-        ):
+        if not _same_option(option, answer):
             continue
         if option.get("kind") == "own_words":
             return f'{option.get("label")} "{answer.get("text")}"'
@@ -80,24 +76,41 @@ def question_lines(view: Mapping[str, Any], episode: int) -> list[str]:
     return lines
 
 
-def answer_body(
-    view: Mapping[str, Any], choice: int, words: str | None
-) -> dict[str, Any] | str:
-    """The ``POST`` body for option ``choice`` (1-based, the server's order), or why it can't be sent."""
+def pick_option(view: Mapping[str, Any], choice: int) -> Mapping[str, Any] | str:
+    """Option ``choice`` (1-based, the server's order), or why there is none."""
 
     options = _options(view)
     if not 1 <= choice <= len(options):
         return f"pick 1 to {len(options)}"
-    option = options[choice - 1]
+    return options[choice - 1]
+
+
+def _same_option(a: Mapping[str, Any], b: Mapping[str, Any]) -> bool:
+    return (
+        a.get("kind") is not None
+        and a.get("kind") == b.get("kind")
+        and (a.get("kind") != "suggested" or a.get("index") == b.get("index"))
+    )
+
+
+def answer_body(
+    view: Mapping[str, Any], option: Mapping[str, Any], words: str | None
+) -> dict[str, Any] | str:
+    """The ``POST`` body for ``option`` of ``view``, or why it can't be sent."""
+
     kind = option.get("kind")
     if kind == "own_words":
         if not (words or "").strip():
-            return (
-                f'{choice} needs the words too, in quotes: {choice} "warm and hopeful"'
-            )
+            own = _own_words_number(_options(view))
+            return f'{own} needs the words too, in quotes: {own} "warm and hopeful"'
         answer: dict[str, Any] = {"kind": kind, "text": words.strip()}
     elif words is not None:
-        return f"only {_own_words_number(options)} takes your own words"
+        own = _own_words_number(_options(view))
+        return (
+            f"only {own} takes your own words"
+            if own
+            else "this question has no option that takes your own words"
+        )
     elif kind == "suggested":
         answer = {"kind": kind, "index": option.get("index")}
     else:
@@ -105,18 +118,22 @@ def answer_body(
     return {"spine_version": view.get("spine_version"), "answer": answer}
 
 
-def _own_words_number(options: list[Mapping[str, Any]]) -> int:
+def _own_words_number(options: list[Mapping[str, Any]]) -> int | None:
     return next(
         (n for n, o in enumerate(options, start=1) if o.get("kind") == "own_words"),
-        len(options),
+        None,
     )
 
 
 def how_to_answer(desk: Path, episode: int, view: Mapping[str, Any]) -> str:
     command = f"fictora-produce music-feeling --desk {desk} --episode {episode}"
-    own = _own_words_number(_options(view))
-    picks = "|".join(str(n) for n in range(1, own))
-    return f'To answer: {command} {picks}, or {command} {own} "your own words".'
+    options = _options(view)
+    own = _own_words_number(options)
+    plain = [n for n in range(1, len(options) + 1) if n != own]
+    text = f"To answer: {command} {'|'.join(map(str, plain))}"
+    if own:
+        text += f', or {command} {own} "your own words"'
+    return f"{text}."
 
 
 def film_lines(desk: Path, run: _Api, spine_id: str, episode: int) -> list[str]:
@@ -144,9 +161,13 @@ def film_lines(desk: Path, run: _Api, spine_id: str, episode: int) -> list[str]:
 
 
 def _post(
-    run: _Api, path: str, view: Mapping[str, Any], choice: int, words: str | None
+    run: _Api,
+    path: str,
+    view: Mapping[str, Any],
+    option: Mapping[str, Any],
+    words: str | None,
 ) -> tuple[int, Any] | str:
-    body = answer_body(view, choice, words)
+    body = answer_body(view, option, words)
     if isinstance(body, str):
         return body
     return run.post_optional(path, body)
@@ -190,7 +211,11 @@ def ask(
         return 0
     if not view.get("answerable"):
         return _decided(out)
-    sent = _post(run, path, view, choice, words)
+    option = pick_option(view, choice)
+    if isinstance(option, str):
+        print(f"!! not saved: {option}.", file=out)
+        return NOT_SAVED
+    sent = _post(run, path, view, option, words)
     if (
         not isinstance(sent, str)
         and sent[0] == 409
@@ -204,7 +229,14 @@ def ask(
         if status >= 400 or not isinstance(view, Mapping):
             print(f"!! not saved ({_error_text(status, view)}).", file=out)
             return NOT_SAVED
-        sent = _post(run, path, view, choice, words)
+        again = next((o for o in _options(view) if _same_option(o, option)), None)
+        if again is None:
+            print(
+                f'!! not saved: "{option.get("label")}" is no longer offered. Nothing was changed.',
+                file=out,
+            )
+            return NOT_SAVED
+        sent = _post(run, path, view, again, words)
     if isinstance(sent, str):
         print(f"!! not saved: {sent}.", file=out)
         return NOT_SAVED
