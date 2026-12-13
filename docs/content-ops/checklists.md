@@ -45,7 +45,7 @@ Copy the relevant block into chat when you stop. Do not continue until every box
 
 ## Voices (after the plates, before filming)
 
-- [ ] `voice-mode --desk D` read; on a show whose earlier episodes used the video model's own voices, the human was asked "Keep the same voices as earlier episodes (recommended) or switch to locked voices?" and the answer stored (`--set model` / `--set locked`). On `model` the rest of this list is skipped.
+- [ ] `voice-mode --desk D` read; on a show whose earlier episodes used the video model's own voices, the human was asked "Keep the same voices as earlier episodes (recommended) or switch to locked voices?" and the answer stored (`--set model` / `--set locked`). On `model` the rest of this list is skipped. On a Wan 3.0 or HappyWan show nobody is asked: it always uses the video model's own voices, kept per character, and the server refuses `--set locked`.
 
 - [ ] Every speaking character's locked voice was shown to the human (`voice --desk D --list`), with an audition offered (`voice --cast NAME --audition`, about $0.02-0.05 a character, priced on its lines; only after their yes)
 - [ ] Each voice kept (`voice --cast NAME --keep` / `--keep-all`) or picked (`--pick N`) by the human; never kept for them
