@@ -296,6 +296,42 @@ def test_an_older_server_answering_changed_but_not_applied_is_said_as_not_change
     assert load_production_config(desk).voice_mode != "locked"
 
 
+def test_a_refusal_without_words_names_the_code_and_status(
+    desk: Path, model_show: FakeApi, capsys: pytest.CaptureFixture[str]
+) -> None:
+    model_show.routes[("POST", ROUTE)] = lambda _m, _p, _b: (
+        409,
+        {"error": {"code": "locked_voices_not_offered"}},
+    )
+
+    assert produce_main(["voice-mode", "--desk", str(desk), "--set", "locked"]) == 2
+
+    assert (
+        "Not changed: locked_voices_not_offered (HTTP 409)" in capsys.readouterr().err
+    )
+
+
+def test_a_desk_choice_the_wan_show_refuses_is_noted_once_and_dropped(
+    desk: Path, new_show: FakeApi
+) -> None:
+    config = load_production_config(desk)
+    config.voice_mode = "locked"
+    save_production_config(desk, config)
+    new_show.routes[("POST", ROUTE)] = lambda _m, _p, _b: (
+        409,
+        {"error": {"code": "locked_voices_not_offered", "message": WAN_REFUSAL}},
+    )
+    err = io.StringIO()
+
+    send_desk_choice(desk, new_show, new_show.spine("sp1"), out=err)
+    send_desk_choice(desk, new_show, new_show.spine("sp1"), out=err)
+
+    assert err.getvalue().count("did not apply") == 1
+    assert WAN_REFUSAL in err.getvalue()
+    assert len(new_show.posted(ROUTE)) == 1
+    assert load_production_config(desk).voice_mode is None
+
+
 def _with_notice(write: Any) -> Any:
     def wrapped(method: str, path: str, body: Any) -> Any:
         status, answer = write(method, path, body)
