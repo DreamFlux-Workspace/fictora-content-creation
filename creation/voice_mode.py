@@ -216,15 +216,19 @@ def set_show_voices(
                 "This Drama API has no voice-mode route yet (an older deploy): the show's voices follow the "
                 "server setting. Nothing was changed."
             )
-        if status == 409 and code == "locked_voices_not_offered":
-            raise RuntimeError(f"Not changed: {error.get('message')}")  # type: ignore[union-attr]
+        if (
+            status == 409
+            and code == "locked_voices_not_offered"
+            and isinstance(error, Mapping)
+        ):
+            raise RuntimeError(f"Not changed: {error.get('message')}")
         raise RuntimeError(
             f"the server refused the voice mode (HTTP {status}): {api_error_text(answer)}"
         )
     raise AssertionError("unreachable")
 
 
-def set_outcome(answer: Mapping[str, Any], mode: VoiceMode) -> str:
+def set_outcome(answer: Mapping[str, Any], mode: str) -> str:
     """The line for the server's answer to a voice-mode set, read from ``changed`` and ``applied``.
 
     Raises
@@ -286,7 +290,7 @@ def send_desk_choice(
         return
     try:
         answer = set_show_voices(run, body, wanted)  # type: ignore[arg-type]
-        set_outcome(answer, wanted)  # type: ignore[arg-type]
+        set_outcome(answer, wanted)
     except RuntimeError as exc:
         print(
             f"Note: the desk's voice mode `{wanted}` (start --voice-mode) did not apply: {exc}",
@@ -363,7 +367,7 @@ def run_voice_mode(
                 )
         if set_to is not None:
             answer = set_show_voices(run, spine, set_to)  # type: ignore[arg-type]
-            line = set_outcome(answer, set_to)  # type: ignore[arg-type]
+            line = set_outcome(answer, set_to)
             config = load_production_config(desk)
             config.voice_mode = set_to
             save_production_config(desk, config)
