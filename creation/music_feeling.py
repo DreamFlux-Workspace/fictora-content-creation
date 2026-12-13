@@ -1,13 +1,17 @@
 """What one episode's music should feel like: the server's question, shown and answered from the desk.
 
 The server (``GET``/``POST /v1/spines/{spine_id}/episodes/{episode_id}/music-feeling``) owns the
-question, its four options and their order (two suggested feelings, No music, Something else…),
-and keeps the answer per episode. The kit keeps nothing: it prints the options as 1 to 4 in the
+question, its options and their order, and keeps the answer per episode. Most shows get four
+(two suggested feelings, No music, Something else…); a show whose video model makes its own music
+gets five, with "Its own music" first. The kit keeps nothing: it numbers the options from 1 in the
 server's order and sends the picked option's ``kind`` (and ``index`` or the operator's words) back.
+The kit announces ``video-model-music-1`` on every request (``CLIENT_CAPABILITIES``); without it
+the server answers 404 for those shows.
 
 Filming never waits on it. Before a film the question is printed with how to answer; an episode
-nobody answered gets the music the server picks for the show. A server without the route (404)
-is skipped quietly.
+nobody answered gets the music the server picks for the show (or the video model's own music). A
+server without the route (404) is skipped quietly. Once the episode has takes the server says the
+music is decided and the kit stops offering the command.
 """
 
 from __future__ import annotations
@@ -26,6 +30,8 @@ NOT_SAVED = 2
 VERSION_CONFLICT = "spine_version_conflict"
 NOT_ASKED = "music_feeling_not_asked"
 EPISODE_FINISHED = "music_feeling_episode_finished"
+FILM_ASK_LOCKED = "film_ask_locked"
+ALREADY_DECIDED = "The music for this episode is already decided."
 
 OLDER_SERVER = "This server doesn't ask about music yet. Nothing was changed."
 
@@ -79,7 +85,7 @@ def answer_words(view: Mapping[str, Any]) -> str:
 
 
 def question_lines(view: Mapping[str, Any], episode: int) -> list[str]:
-    """The server's question, its options numbered 1 to 4 in the server's order, and the saved answer."""
+    """The server's question, its options numbered from 1 in the server's order, and the saved answer."""
 
     lines = [f"Music for episode {episode}: {view.get('line')}"]
     for number, option in enumerate(_options(view), start=1):
@@ -193,8 +199,11 @@ def ask(
         if view.get("answerable"):
             print(how_to_answer(desk, episode, view), file=out)
         else:
-            print("Episode finished: its music can't change now.", file=out)
+            print(ALREADY_DECIDED, file=out)
         return 0
+    if not view.get("answerable"):
+        print(f"{ALREADY_DECIDED} Nothing was changed.", file=out)
+        return NOT_SAVED
     sent = _post(run, path, view, choice, words)
     if (
         not isinstance(sent, str)
@@ -219,6 +228,9 @@ def ask(
             f"Episode {episode} is finished, so its music can't change now. Nothing was changed.",
             file=out,
         )
+        return NOT_SAVED
+    if status == 409 and envelope_code(saved) == FILM_ASK_LOCKED:
+        print(f"{ALREADY_DECIDED} Nothing was changed.", file=out)
         return NOT_SAVED
     if older_server(status, saved):
         print(OLDER_SERVER, file=out)
