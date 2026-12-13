@@ -724,13 +724,9 @@ def add_post_parsers(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -
     feeling = sub.add_parser(
         "music-feeling",
         help="What this episode's music should feel like, the same question creators get in the app. "
-        "With no answer, prints the server's options numbered from 1 in its order and the saved answer: "
-        "most shows get four (two suggested feelings, No music, Something else); a show whose video model "
-        "makes its own music gets five, starting with Its own music (the default). A plain number picks "
-        'that option; the last one, Something else, needs your words: N "your own words". The server keeps '
-        "the answer and can change it until the episode has takes; after that the music is decided. Nobody "
-        "answering means the server's usual music for the show (the video model's own music, where it makes "
-        "its own). Exit 0 = shown or saved; exit 2 = not saved.",
+        "With no answer, prints the server's options numbered from 1 in its order, and the saved answer. "
+        'A number picks that option; the last one, Something else, needs your words: N "your own words". '
+        "The server keeps the answer and decides when it is locked. Exit 0 = shown or saved; exit 2 = not saved.",
     )
     feeling.add_argument("--desk", type=Path, required=True)
     feeling.add_argument("--episode", type=int, required=True)
@@ -739,12 +735,12 @@ def add_post_parsers(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -
         type=int,
         nargs="?",
         metavar="N",
-        help="The option's number as the question prints it. Four options: 1 and 2 the suggested feelings, "
-        "3 No music, 4 Something else (with your words). Five (video model's own music): 1 Its own music, "
-        "2 and 3 the suggested feelings, 4 No music, 5 Something else (with your words).",
+        help="The option's number as the question prints it (the last one takes your words).",
     )
     feeling.add_argument(
-        "words", nargs="?", help='Your own feeling, with 4: 4 "warm and hopeful".'
+        "words",
+        nargs="?",
+        help='Your own feeling, with the last option: N "warm and hopeful".',
     )
 
     music = sub.add_parser(

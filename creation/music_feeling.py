@@ -1,19 +1,3 @@
-"""What one episode's music should feel like: the server's question, shown and answered from the desk.
-
-The server (``GET``/``POST /v1/spines/{spine_id}/episodes/{episode_id}/music-feeling``) owns the
-question, its options and their order, and keeps the answer per episode. Most shows get four
-(two suggested feelings, No music, Something else…); a show whose video model makes its own music
-gets five, with "Its own music" first. The kit keeps nothing: it numbers the options from 1 in the
-server's order and sends the picked option's ``kind`` (and ``index`` or the operator's words) back.
-The kit announces ``video-model-music-1`` on every request (``CLIENT_CAPABILITIES``); without it
-the server answers 404 for those shows.
-
-Filming never waits on it. Before a film the question is printed with how to answer; an episode
-nobody answered gets the music the server picks for the show (or the video model's own music). A
-server without the route (404) is skipped quietly. Once the episode has takes the server says the
-music is decided and the kit stops offering the command.
-"""
-
 from __future__ import annotations
 
 import sys
@@ -85,8 +69,6 @@ def answer_words(view: Mapping[str, Any]) -> str:
 
 
 def question_lines(view: Mapping[str, Any], episode: int) -> list[str]:
-    """The server's question, its options numbered from 1 in the server's order, and the saved answer."""
-
     lines = [f"Music for episode {episode}: {view.get('line')}"]
     for number, option in enumerate(_options(view), start=1):
         description = option.get("description")
@@ -157,7 +139,7 @@ def film_lines(desk: Path, run: _Api, spine_id: str, episode: int) -> list[str]:
     return [
         *question_lines(view, episode),
         how_to_answer(desk, episode, view),
-        "Filming goes ahead either way; the answer can change until the episode is finished.",
+        "Filming goes ahead either way; the answer can change until the film is queued or running.",
     ]
 
 
@@ -168,6 +150,11 @@ def _post(
     if isinstance(body, str):
         return body
     return run.post_optional(path, body)
+
+
+def _decided(out: TextIO) -> int:
+    print(f"{ALREADY_DECIDED} Nothing was changed.", file=out)
+    return NOT_SAVED
 
 
 def ask(
@@ -202,8 +189,7 @@ def ask(
             print(ALREADY_DECIDED, file=out)
         return 0
     if not view.get("answerable"):
-        print(f"{ALREADY_DECIDED} Nothing was changed.", file=out)
-        return NOT_SAVED
+        return _decided(out)
     sent = _post(run, path, view, choice, words)
     if (
         not isinstance(sent, str)
@@ -230,8 +216,7 @@ def ask(
         )
         return NOT_SAVED
     if status == 409 and envelope_code(saved) == FILM_ASK_LOCKED:
-        print(f"{ALREADY_DECIDED} Nothing was changed.", file=out)
-        return NOT_SAVED
+        return _decided(out)
     if older_server(status, saved):
         print(OLDER_SERVER, file=out)
         return 0

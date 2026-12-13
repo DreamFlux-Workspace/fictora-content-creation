@@ -245,7 +245,8 @@ def test_four_options_still_number_one_to_four_with_own_words_last(
     out = capsys.readouterr().out
     assert "  4. Something else…" in out
     assert "5." not in out
-    assert 'music-feeling --desk' in out and '1|2|3, or' in out
+    assert "music-feeling --desk" in out
+    assert "1|2|3, or" in out
 
 
 def test_an_answer_that_is_not_answerable_prints_decided_and_sends_nothing(
