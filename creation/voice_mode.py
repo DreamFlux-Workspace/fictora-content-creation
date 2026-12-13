@@ -216,10 +216,36 @@ def set_show_voices(
                 "This Drama API has no voice-mode route yet (an older deploy): the show's voices follow the "
                 "server setting. Nothing was changed."
             )
+        if status == 409 and code == "locked_voices_not_offered":
+            raise RuntimeError(f"Not changed: {error.get('message')}")  # type: ignore[union-attr]
         raise RuntimeError(
             f"the server refused the voice mode (HTTP {status}): {api_error_text(answer)}"
         )
     raise AssertionError("unreachable")
+
+
+def set_outcome(answer: Mapping[str, Any], mode: VoiceMode) -> str:
+    """The line for the server's answer to a voice-mode set, read from ``changed`` and ``applied``.
+
+    Raises
+    ------
+    RuntimeError
+        The server answered a change it did not store (an older server on a show whose video model
+        keeps its own voices): nothing applies, so the kit says so instead of claiming a change.
+    """
+
+    changed, applied = bool(answer.get("changed")), bool(answer.get("applied"))
+    if changed and not applied:
+        before = str(answer.get("previous_voice_mode") or "")
+        raise RuntimeError(
+            f"Not changed: the server did not store `{mode}`, so new takes still use "
+            f"{VOICE_MODE_WORDS.get(before, before or 'the voices they used before')}."
+        )
+    if changed:
+        return f"Voice mode set to `{mode}` for this show."
+    if applied:
+        return f"Voice mode `{mode}` is now stored for this show (new takes already used it)."
+    return f"Voice mode `{mode}` already applies to this show; nothing changed."
 
 
 def desk_voice_mode(desk: Path) -> str | None:
@@ -260,9 +286,10 @@ def send_desk_choice(
         return
     try:
         answer = set_show_voices(run, body, wanted)  # type: ignore[arg-type]
+        set_outcome(answer, wanted)  # type: ignore[arg-type]
     except RuntimeError as exc:
         print(
-            f"Note: the desk's voice mode `{wanted}` was not sent: {exc}",
+            f"Note: the desk's voice mode `{wanted}` (start --voice-mode) did not apply: {exc}",
             file=out or sys.stderr,
         )
         return
@@ -336,16 +363,11 @@ def run_voice_mode(
                 )
         if set_to is not None:
             answer = set_show_voices(run, spine, set_to)  # type: ignore[arg-type]
+            line = set_outcome(answer, set_to)  # type: ignore[arg-type]
             config = load_production_config(desk)
             config.voice_mode = set_to
             save_production_config(desk, config)
-            if answer.get("changed"):
-                print(f"Voice mode set to `{set_to}` for this show.", file=out)
-            else:
-                print(
-                    f"Voice mode `{set_to}` is now stored for this show (new takes already used it).",
-                    file=out,
-                )
+            print(line, file=out)
             if answer.get("notice"):
                 print(str(answer["notice"]), file=out)
         voices = show_voices(run, spine)
@@ -383,6 +405,7 @@ __all__ = [
     "next_take_voices_line",
     "run_voice_mode",
     "send_desk_choice",
+    "set_outcome",
     "set_show_voices",
     "show_voices",
     "voices_for_film",

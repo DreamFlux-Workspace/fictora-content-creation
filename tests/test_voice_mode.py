@@ -248,6 +248,54 @@ def test_switching_to_locked_prints_the_servers_notice_and_the_gate(
     )
 
 
+WAN_REFUSAL = (
+    "This show's video model gives each character one voice and keeps it from take to take, so locked "
+    "voices do not apply here. New takes keep the voices the show already has."
+)
+
+
+def test_a_wan_show_prints_the_servers_refusal_and_keeps_the_desk(
+    desk: Path, model_show: FakeApi, capsys: pytest.CaptureFixture[str]
+) -> None:
+    model_show.routes[("POST", ROUTE)] = lambda _m, _p, _b: (
+        409,
+        {"error": {"code": "locked_voices_not_offered", "message": WAN_REFUSAL}},
+    )
+
+    assert produce_main(["voice-mode", "--desk", str(desk), "--set", "locked"]) == 2
+
+    captured = capsys.readouterr()
+    assert f"Not changed: {WAN_REFUSAL}" in captured.err
+    assert "Voice mode set" not in captured.out
+    assert load_production_config(desk).voice_mode != "locked"
+
+
+def test_an_older_server_answering_changed_but_not_applied_is_said_as_not_changed(
+    desk: Path, model_show: FakeApi, capsys: pytest.CaptureFixture[str]
+) -> None:
+    model_show.routes[("POST", ROUTE)] = lambda _m, _p, body: (
+        200,
+        {
+            "spine_id": "sp1",
+            "spine_version": body["spine_version"],
+            "previous_voice_mode": "model",
+            "previous_source": "show",
+            "voice_mode": "locked",
+            "changed": True,
+            "applied": False,
+            "filmed_takes": 6,
+        },
+    )
+
+    assert produce_main(["voice-mode", "--desk", str(desk), "--set", "locked"]) == 2
+
+    captured = capsys.readouterr()
+    assert "Not changed: the server did not store `locked`" in captured.err
+    assert "the video model's own voices" in captured.err
+    assert "Voice mode set" not in captured.out
+    assert load_production_config(desk).voice_mode != "locked"
+
+
 def _with_notice(write: Any) -> Any:
     def wrapped(method: str, path: str, body: Any) -> Any:
         status, answer = write(method, path, body)
