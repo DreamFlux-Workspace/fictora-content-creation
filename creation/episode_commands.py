@@ -1263,6 +1263,29 @@ def voices_unconfirmed_stop(
     )
 
 
+def unapproved_prior_episode(exc: ApiRefused) -> int | None:
+    """The episode whose script waits for its yes, when ``author`` was refused for it.
+
+    Parameters
+    ----------
+    exc
+        The server's refusal of ``POST …/pilot-episodes/{n}/author``.
+
+    Returns
+    -------
+    int | None
+        ``details.blocking_episode_ordinal`` of a ``409 prior_episode_not_approved``; ``None``
+        for any other refusal.
+    """
+
+    error = exc.body.get("error") if isinstance(exc.body, Mapping) else None
+    if exc.status != 409 or not isinstance(error, Mapping) or error.get("code") != "prior_episode_not_approved":
+        return None
+    details = error.get("details")
+    blocking = details.get("blocking_episode_ordinal") if isinstance(details, Mapping) else None
+    return blocking if isinstance(blocking, int) else None
+
+
 def run_author(
     desk: Path,
     *,
@@ -1315,6 +1338,8 @@ def run_author(
     ------
     NarratorQuestionOpen
         A narrator-named character has no answer and ``ask`` is ``None``.
+    CommandStopped
+        The server refused, e.g. the previous episode's script still waits for its yes.
     """
 
     if episode < 2:
@@ -1362,15 +1387,24 @@ def run_author(
             f"[author] Writing episode {episode} on the server (beats, lines, shots). Usually 1-3 minutes.",
             file=sys.stderr,
         )
-        terminal = run_unit(
-            desk,
-            run,
-            unit=f"author-ep{episode:02d}",
-            path=f"/v1/spines/{state.spine_id}/pilot-episodes/{episode}/author",
-            body=body,
-            video_route=False,
-            deadline_seconds=cfg.poll_plan_deadline_seconds,
-        )
+        try:
+            terminal = run_unit(
+                desk,
+                run,
+                unit=f"author-ep{episode:02d}",
+                path=f"/v1/spines/{state.spine_id}/pilot-episodes/{episode}/author",
+                body=body,
+                video_route=False,
+                deadline_seconds=cfg.poll_plan_deadline_seconds,
+            )
+        except ApiRefused as exc:
+            blocking = unapproved_prior_episode(exc)
+            if blocking is None:
+                raise
+            raise CommandStopped(
+                f"approve episode {blocking}'s script first (`fictora-produce approve --desk {desk} --gate script` "
+                f"with the desk on episode {blocking}), then write episode {episode}. Nothing was written."
+            ) from exc
         _save_desk_json(desk, f"author-ep{episode:02d}-terminal", terminal)
         spine = run.spine(state.spine_id or "")
     finally:
