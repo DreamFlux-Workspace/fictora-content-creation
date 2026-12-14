@@ -467,7 +467,7 @@ def _run_batch_job(
         if unit not in load_production(desk).pending:
             _drop_batch(desk, unit)
             print(
-                "The picture job ended without finishing. Nothing was drawn or booked by draw-props; "
+                "The picture job ended without finishing, and draw-props booked nothing from it; "
                 "the next draw-props asks for a fresh price.",
                 file=out,
             )
@@ -504,11 +504,6 @@ def _resume_batch(
     )
     pending = load_production(desk).pending.get(unit)
     if pending is not None:
-        if pending.get("job_id"):
-            batch["job_id"] = pending["job_id"]
-            production = load_production(desk)
-            production.pending[_BATCH] = batch
-            save_production(desk, production)
         _run_batch_job(desk, run, batch, run.spine(spine_id), out)
     return _finish_batch(desk, run, ep, batch, out)
 
@@ -636,7 +631,6 @@ def run_draw_props(
             "owed": owed,
             "before": {pid: jobs.get(pid) for pid, _ in props_owed},
             "attempts": dict(production.attempts),
-            "job_id": None,
         }
         production.pending[_BATCH] = batch
         save_production(desk, production)

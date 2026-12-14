@@ -745,7 +745,7 @@ def test_a_failed_job_clears_the_batch_and_the_next_run_prices_afresh(
     with pytest.raises(CommandStopped):
         mp.run_draw_props(desk, confirm_spend=True, out=out)
 
-    assert "Nothing was drawn or booked by draw-props" in out.getvalue()
+    assert "draw-props booked nothing from it" in out.getvalue()
     assert "draw-props-batch" not in load_production(desk).pending
     again = io.StringIO()
     mp.run_draw_props(desk, out=again)
