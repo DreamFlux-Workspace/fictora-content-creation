@@ -288,3 +288,25 @@ def test_redraw_plate_help_says_when_to_use_fresh(
         produce_main(["redraw-plate", "--help"])
     out = " ".join(capsys.readouterr().out.split())
     assert "--fresh" in out and "still shows the old look" in out
+
+
+def test_a_redrawn_plate_is_noted_so_the_next_refresh_downloads_nothing(
+    desk: Path, api: FakeApi
+) -> None:
+    from creation.picture_refresh import load_sources
+
+    set_phase(desk, "wait_plates")
+    _serve_redraw(api)
+    plates = desk / "ep01" / "plates"
+    plates.mkdir(parents=True, exist_ok=True)
+    (plates / "plate-ep01-1-v1.png").write_bytes(png_bytes(200))
+    (plates / "plate-ep01-2-v1.png").write_bytes(png_bytes(60))
+
+    path = ec.run_redraw_plate_with_note(
+        desk, cast="Ren", note="nineteen, tall and lanky", out=io.StringIO()
+    )
+
+    assert load_sources(desk)[f"ep01/plates/{path.name}"]
+    out = io.StringIO()
+    ec.run_spine_refresh(desk, out=out)
+    assert "picture changed" not in out.getvalue()

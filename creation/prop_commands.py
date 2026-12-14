@@ -54,6 +54,7 @@ from creation.harness.stages_gated import scene_prompt
 from creation.harness.visual_first_ep1 import reuse_generation_body
 from creation.ops.floor import record_spend
 from creation.ops.folder import next_versioned_path
+from creation.picture_refresh import record_source, refresh_changed_pictures
 from creation.orchestrate import save_spine_snapshot
 from creation.prices import STILL_USD
 from creation.production_state import load_production, save_production
@@ -179,7 +180,7 @@ def _error_code(body: Any) -> str:
 
 
 def run_props(desk: Path, *, out: Any = None) -> list[dict[str, str]]:
-    """List the story's objects: name, id, where the picture stands, the local file. Free, read-only.
+    """List the story's objects: name, id, where the picture stands, the local file. Costs nothing, but saves a picture the server has changed.
 
     Parameters
     ----------
@@ -200,6 +201,7 @@ def run_props(desk: Path, *, out: Any = None) -> list[dict[str, str]]:
         spine = run.spine(state.spine_id or "")
     finally:
         run.client.close()
+    refresh_changed_pictures(desk, spine, out=out)
     rows: list[dict[str, str]] = []
     for card in prop_cards(spine):
         prop_id = str(card["prop_id"])
@@ -715,6 +717,7 @@ def _save_pictures(
                 saved[prop_id] = _orchestrate.download_to_versioned(
                     fetch, url, folder, f"{object_slug(cards[prop_id])}-ep{ep:02d}"
                 )
+                record_source(desk, saved[prop_id], url)
         for cast_id, _ in cast:
             url = pictures.get(("cast_card", cast_id))
             if url and cast_id in order:
@@ -725,6 +728,7 @@ def _save_pictures(
                     plates,
                     f"plate-ep{plates_ep:02d}-{order.index(cast_id) + 1}",
                 )
+                record_source(desk, saved[cast_id], url, owner=cast_id)
     finally:
         fetch.close()
     return saved
