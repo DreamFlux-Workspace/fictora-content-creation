@@ -632,6 +632,12 @@ OBJECTS_ONLY_WORDS = {
     ),
 }
 
+OBJECTS_ONLY_RESEND_CONFLICT = (
+    "An earlier send under this key was made before draw-props drew objects only, so the server "
+    "will not take it again. Nothing was started under the new request. Run draw-props again for a "
+    "fresh price."
+)
+
 OBJECTS_ONLY_UNSUPPORTED = (
     "The server doesn't support drawing objects alone yet. Nothing was sent or charged. Drawing "
     "without that setting would also draw character portraits, so draw-props does not try it; "
@@ -639,23 +645,61 @@ OBJECTS_ONLY_UNSUPPORTED = (
 )
 
 
+def _is_objects_only_extra_forbidden(body: Any) -> bool:
+    if not isinstance(body, Mapping):
+        return False
+    error = body.get("error")
+    holders = [body.get("detail")]
+    if isinstance(error, Mapping):
+        holders.append(error.get("details"))
+    for holder in holders:
+        for item in holder if isinstance(holder, list) else []:
+            loc = item.get("loc") if isinstance(item, Mapping) else None
+            if (
+                isinstance(loc, list)
+                and loc[-1:] == ["objects_only"]
+                and (
+                    item.get("type") == "extra_forbidden"
+                    or item.get("msg") == "Extra inputs are not permitted"
+                )
+            ):
+                return True
+    return False
+
+
+def _is_unanswered_send(pending: Mapping[str, Any]) -> bool:
+    return (
+        bool(pending) and not pending.get("job_id") and bool(pending.get("sent", True))
+    )
+
+
+def _forget_key(desk: Path, unit: str) -> None:
+    state = load_production(desk)
+    if unit in state.pending:
+        state.pending.pop(unit)
+        state.attempts[unit] = state.attempts.get(unit, 0) + 1
+        save_production(desk, state)
+
+
 def _objects_only_stop(
-    exc: CommandStopped | ApiRefused, desk: Path, unit: str
+    exc: CommandStopped | ApiRefused, desk: Path, unit: str, *, resend: bool
 ) -> CommandStopped | None:
     cause = exc if isinstance(exc, ApiRefused) else exc.__cause__
     if not isinstance(cause, ApiRefused):
         return None
     code = _error_code(cause.body)
     if code == "idempotency_conflict":
-        return CommandStopped(OBJECTS_ONLY_WORDS[code])
+        if not resend:
+            return CommandStopped(OBJECTS_ONLY_WORDS[code])
+        _forget_key(desk, unit)
+        return JobRefused(OBJECTS_ONLY_RESEND_CONFLICT)
     if code in OBJECTS_ONLY_WORDS:
+        _forget_key(desk, unit)
         return JobRefused(OBJECTS_ONLY_WORDS[code])
-    if cause.status == 422 and "objects_only" in str(cause.body):
-        state = load_production(desk)
-        if unit in state.pending:
-            state.pending.pop(unit)
-            state.attempts[unit] = state.attempts.get(unit, 0) + 1
-            save_production(desk, state)
+    if cause.status == 422 and _is_objects_only_extra_forbidden(cause.body):
+        if resend:
+            return CommandStopped(OBJECTS_ONLY_UNSUPPORTED)
+        _forget_key(desk, unit)
         return JobRefused(OBJECTS_ONLY_UNSUPPORTED)
     return None
 
@@ -730,6 +774,8 @@ def draw_owed_pictures(
         preset_version=state.preset_version,
         extra={"objects_only": True} if objects_only else None,
     )
+    earlier = state.pending.get(unit) or {}
+    resend = _is_unanswered_send(earlier)
     try:
         terminal = run_unit(
             desk,
@@ -742,7 +788,9 @@ def draw_owed_pictures(
             restart_dead=False,
         )
     except (CommandStopped, ApiRefused) as exc:
-        if objects_only and (stop := _objects_only_stop(exc, desk, unit)):
+        if objects_only and (
+            stop := _objects_only_stop(exc, desk, unit, resend=resend)
+        ):
             raise stop from exc
         if isinstance(exc, CommandStopped) and STALE_DRAW_CODE in str(exc):
             raise StoryChanged(STORY_CHANGED_MESSAGE) from exc
