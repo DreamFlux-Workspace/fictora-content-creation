@@ -553,10 +553,11 @@ def _cast_plates_present(spine: dict[str, Any]) -> bool:
 
 
 class CastEnrolment(NamedTuple):
-    """The story after a cast run and that run's finished job body."""
+    """The story after a cast run, that run's finished job body, and the job id its POST answered."""
 
     spine: dict[str, Any]
     terminal: dict[str, Any]
+    job_id: str = ""
 
 
 def enrol_cast(
@@ -603,7 +604,9 @@ def enrol_cast(
         run.save(f"06_{tag}_cast_terminal{suffix}.json", terminal)
         last_terminal = terminal
         if terminal.get("status") == "completed":
-            return CastEnrolment(run.spine(spine_id), terminal)
+            return CastEnrolment(
+                run.spine(spine_id), terminal, str(job.get("job_id") or "")
+            )
         if _terminal_error_code(terminal) == "plan_media_spine_version_stale":
             recovered = run.spine(spine_id)
             if _cast_plates_present(recovered):
@@ -612,7 +615,7 @@ def enrol_cast(
                     code="plan_media_spine_version_stale",
                     note="plates on spine",
                 )
-                return CastEnrolment(recovered, terminal)
+                return CastEnrolment(recovered, terminal, str(job.get("job_id") or ""))
             if attempt + 1 < max_attempts:
                 run.emit(
                     "cast_retry",
