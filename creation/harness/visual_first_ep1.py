@@ -142,7 +142,7 @@ def run_cast_look(
     spine = run.spine(spine_id)
     cast_ok = run.post(
         f"/v1/spines/{spine_id}/cast/approve",
-        {"spine_version": spine["spine_version"]},
+        {"spine_version": spine["spine_version"], "episode_ordinal": 1},
         idempotency_key=f"{run.prefix}-{tag}-cast-approve",
     )
     run.save(f"07_{tag}_cast_approved.json", cast_ok)

@@ -3438,7 +3438,9 @@ def reapprove_plates(desk: Path, *, path: Path | None = None) -> StepResult:
     tag = f"ep{ep:02d}-reapprove-{uuid.uuid4().hex[:8]}"
     run = _open_run(desk, state)
     try:
-        spine = stages.approve_cast(run, spine_id=state.spine_id or "", tag=tag)
+        spine = stages.approve_cast(
+            run, spine_id=state.spine_id or "", episode=ep, tag=tag
+        )
         spine = _with_sheet_traits(desk, run, state.spine_id or "", spine)
     finally:
         run.client.close()
@@ -3612,7 +3614,10 @@ def approve_gate(
             if state.phase != "wait_plates":
                 raise RuntimeError(f"expected wait_plates, got {state.phase}")
             approved_spine = stages.approve_cast(
-                run, spine_id=state.spine_id or "", tag=f"ep{ep}" if ep >= 2 else "ep1"
+                run,
+                spine_id=state.spine_id or "",
+                episode=ep,
+                tag=f"ep{ep}" if ep >= 2 else "ep1",
             )
             record = approve_series_gate(
                 desk, "plates", path=str(path) if path else None

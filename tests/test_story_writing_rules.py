@@ -255,7 +255,11 @@ def test_the_script_yes_routes_a_newcomer_through_plates_then_on_to_boards(
 
     assert load_production(desk).phase == "ready_boards_enrol"
     assert "Next: fictora-produce step (boards)" in plated.message
-    assert api.posted("/v1/spines/sp1/cast/approve")
+    assert [
+        body["episode_ordinal"]
+        for body in api.posted("/v1/spines/sp1/cast/approve")
+        if body
+    ] == [2]
 
 
 def test_an_approved_newcomer_and_episode_one_cast_owe_no_picture(api: FakeApi) -> None:
