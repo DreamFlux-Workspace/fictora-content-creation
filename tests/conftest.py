@@ -130,7 +130,7 @@ def turbo_take_usd(seconds: float = 15.0) -> float:
 
 #: Plate and board prices ``step`` has shown (``step --confirm-spend`` needs one on new desks).
 SHOWN_PRICES = {
-    f"{kind}-ep{episode:02d}": 0.30
+    f"{kind}-ep{episode:02d}": 0.30 if kind == "boards" else 5.00
     for kind in ("plates", "boards")
     for episode in range(1, 6)
 }

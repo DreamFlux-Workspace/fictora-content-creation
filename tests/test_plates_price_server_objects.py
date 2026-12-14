@@ -1,0 +1,139 @@
+"""The plates price counts the objects the server's picture job draws, suggestions included.
+
+``cast/enrol`` draws a suggested object (``proposed: true``) with the cast, but the kit's own
+object list leaves suggestions out, so the shown price could be lower than the spend. The object
+part now comes from the server's ``story-objects/missing`` answer (``draw_cost_usd``), never
+below the kit's own count.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from conftest import set_phase
+from creation import orchestrate
+from creation.production_state import load_production
+from fake_api import FakeApi
+
+MISSING = "/v1/spines/sp1/story-objects/missing"
+SUGGESTED = {
+    "prop_id": "prop_sign",
+    "name": "Wooden Sign",
+    "object_kind": "sign",
+    "scale_clause": "a shop sign",
+    "proposed": True,
+}
+KEPT = {
+    "prop_id": "prop_lamp",
+    "name": "Brass Lamp",
+    "object_kind": "lamp",
+    "scale_clause": "a table lamp",
+}
+
+
+def _cast_count(api: FakeApi) -> int:
+    from creation.new_cast import drawn_cast_rows
+
+    return len(drawn_cast_rows(api.spine_doc))
+
+
+def _plates_price(
+    desk: Path, api: FakeApi, props: list[dict[str, Any]], missing: Any
+) -> tuple[str, float]:
+    api.spine_doc["props"] = props
+    set_phase(desk, "ready_cast_enrol")
+    if missing is not None:
+        api.routes[("GET", MISSING)] = missing
+    result = orchestrate.run_step(desk)
+    shown = load_production(desk).drawing_estimates["plates-ep01"]
+    return result.message, shown
+
+
+def test_the_server_count_with_a_suggestion_sets_the_object_price(
+    desk: Path, api: FakeApi
+) -> None:
+    cast = _cast_count(api)
+    message, shown = _plates_price(
+        desk,
+        api,
+        [SUGGESTED],
+        {"pictures_owed": 1, "sheets": 1, "draw_cost_usd": 0.30},
+    )
+
+    assert shown == pytest.approx(0.30 * cast + 0.30)
+    assert f"{cast} character picture(s) + 1 object picture(s)" in message
+    assert f"about ${shown:.2f}" in message
+    assert "Nothing drawn yet" in message
+
+
+def test_an_older_server_falls_back_to_the_kits_count_and_says_so(
+    desk: Path, api: FakeApi
+) -> None:
+    cast = _cast_count(api)
+    message, shown = _plates_price(desk, api, [KEPT], None)
+
+    assert shown == pytest.approx(0.30 * cast + 0.30)
+    assert "an older server" in message
+    assert "+ 1 object picture(s)" in message
+
+
+def test_a_field_that_is_not_a_number_is_an_older_server(
+    desk: Path, api: FakeApi
+) -> None:
+    cast = _cast_count(api)
+    message, shown = _plates_price(
+        desk, api, [KEPT], {"pictures_owed": 1, "draw_cost_usd": "free"}
+    )
+
+    assert shown == pytest.approx(0.30 * cast + 0.30)
+    assert "an older server" in message
+
+
+def test_a_lower_server_count_never_lowers_the_price(desk: Path, api: FakeApi) -> None:
+    cast = _cast_count(api)
+    message, shown = _plates_price(
+        desk,
+        api,
+        [KEPT],
+        {"pictures_owed": 0, "sheets": 0, "draw_cost_usd": 0.0},
+    )
+
+    assert shown == pytest.approx(0.30 * cast + 0.30)
+    assert "the higher price is shown" in message
+
+
+def test_no_objects_anywhere_keeps_todays_price_line(desk: Path, api: FakeApi) -> None:
+    cast = _cast_count(api)
+    message, shown = _plates_price(
+        desk, api, [], {"pictures_owed": 0, "draw_cost_usd": 0.0}
+    )
+
+    assert shown == pytest.approx(0.30 * cast)
+    assert f"{cast} character picture(s), about" in message
+
+
+def test_the_confirm_stops_when_the_server_price_rose_after_it_was_shown(
+    desk: Path, api: FakeApi
+) -> None:
+    _plates_price(desk, api, [SUGGESTED], {"pictures_owed": 1, "draw_cost_usd": 0.30})
+    api.routes[("GET", MISSING)] = {"pictures_owed": 2, "draw_cost_usd": 0.60}
+
+    with pytest.raises(RuntimeError, match="now .*not the .* that was shown"):
+        orchestrate.run_step(desk, confirm_spend=True)
+
+    assert not api.posted("/v1/spines/sp1/cast/enrol")
+
+
+def test_the_confirm_draws_at_the_price_that_was_shown(
+    desk: Path, api: FakeApi
+) -> None:
+    _plates_price(desk, api, [SUGGESTED], {"pictures_owed": 1, "draw_cost_usd": 0.30})
+    api.routes[("POST", "/v1/spines/sp1/cast/enrol")] = {"job_id": "job_cast"}
+    api.jobs["job_cast"] = {"status": "completed"}
+
+    orchestrate.run_step(desk, confirm_spend=True)
+
+    assert api.posted("/v1/spines/sp1/cast/enrol")

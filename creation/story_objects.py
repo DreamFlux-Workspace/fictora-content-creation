@@ -24,6 +24,7 @@ the no (free).
 from __future__ import annotations
 
 import hashlib
+import math
 import re
 from typing import Any, Collection, Literal, Mapping
 
@@ -281,6 +282,46 @@ def owed_pictures(
     return cast_owing_plates(spine), objects_to_draw(spine, episode=episode)
 
 
+def finite_usd(value: Any) -> float | None:
+    """A server price as dollars: a finite number of 0 or more, else ``None`` (never a bool or text)."""
+
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if not math.isfinite(value) or value < 0:
+        return None
+    return float(value)
+
+
+def server_objects_owed(run: Any, spine_id: str) -> tuple[int, float] | None:
+    """The server's own count and price of the object pictures its picture job draws, or ``None``.
+
+    Reads ``GET /v1/spines/{id}/story-objects/missing`` (``pictures_owed``, ``draw_cost_usd``), the
+    same answer ``draw-props`` prices from. The kit never prices objects itself.
+
+    Parameters
+    ----------
+    run
+        Session with ``get_optional``.
+    spine_id
+        The story.
+
+    Returns
+    -------
+    tuple[int, float] | None
+        ``(pictures_owed, draw_cost_usd)``; ``None`` for an older server (no route, no field, or a
+        count or price that is not a number).
+    """
+
+    status, report = run.get_optional(f"/v1/spines/{spine_id}/story-objects/missing")
+    if status != 200 or not isinstance(report, Mapping):
+        return None
+    owed = report.get("pictures_owed")
+    usd = finite_usd(report.get("draw_cost_usd"))
+    if isinstance(owed, bool) or not isinstance(owed, int) or owed < 0 or usd is None:
+        return None
+    return owed, usd
+
+
 def owed_digest(ids: Collection[str], *, attempt: int = 0) -> str:
     """A short hash naming one set of owed pictures (and the run's attempt), for an enrol key."""
 
@@ -346,7 +387,9 @@ __all__ = [
     "new_objects_notice",
     "object_picture_urls",
     "objects_owing_approval",
+    "finite_usd",
     "objects_to_draw",
+    "server_objects_owed",
     "object_slug",
     "owed_digest",
     "owed_pictures",

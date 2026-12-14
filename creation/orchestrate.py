@@ -34,6 +34,7 @@ from creation.story_objects import (
     object_picture_urls,
     objects_owing_approval,
     objects_to_draw,
+    server_objects_owed,
     owed_digest,
 )
 from creation.new_cast import (
@@ -1649,6 +1650,49 @@ def save_new_object_pictures(
     return saved
 
 
+def plates_price(
+    run: Any, spine_id: str, *, cast_count: int, kit_objects: int
+) -> tuple[float, str]:
+    """The plates step's price: the cast at the still price, the objects at the server's price.
+
+    The server's picture job draws the objects it suggested as well as the kept ones, so its
+    count (``story-objects/missing``) is the one priced; the kit never prices an object itself.
+    The objects are never priced below the kit's own count (the kept objects it sees owed), which
+    keeps the number safe-high while a server does not count suggestions or does not answer.
+
+    Parameters
+    ----------
+    run
+        Session.
+    spine_id
+        The story.
+    cast_count
+        Character pictures this step draws.
+    kit_objects
+        Kept objects the kit sees owed a picture.
+
+    Returns
+    -------
+    tuple[float, str]
+        Dollars, and what they cover for the price line.
+    """
+
+    kit_usd = round(float(STILL_USD) * kit_objects, 2)
+    server = server_objects_owed(run, spine_id)
+    objects, objects_usd, note = kit_objects, kit_usd, ""
+    if server is None:
+        if kit_objects:
+            note = " (the server gave no object price, an older server: counted from the story's own object list)"
+    elif round(server[1], 2) >= kit_usd:
+        objects, objects_usd = server[0], round(server[1], 2)
+    else:
+        note = f" (the server counted {server[0]}, fewer than the story's {kit_objects}: the higher price is shown)"
+    what = f"{cast_count} character picture(s)"
+    if objects or note:
+        what += f" + {objects} object picture(s){note}"
+    return round(float(STILL_USD) * cast_count + objects_usd, 2), what
+
+
 def drawing_spend_stop(
     desk: Path,
     state: ProductionState,
@@ -1656,6 +1700,8 @@ def drawing_spend_stop(
     kind: str,
     count: int,
     confirm_spend: bool,
+    usd: float | None = None,
+    what: str | None = None,
 ) -> StepResult | None:
     """Price a plate or board drawing; draw only on ``--confirm-spend`` after that price was shown.
 
@@ -1678,6 +1724,10 @@ def drawing_spend_stop(
         Pictures to draw (characters, or takes for boards).
     confirm_spend
         The operator's ``--confirm-spend``.
+    usd
+        The price when it is not ``count`` stills (the plates step's server-priced objects).
+    what
+        What the price covers, when it is not the plain count.
 
     Returns
     -------
@@ -1687,23 +1737,32 @@ def drawing_spend_stop(
     Raises
     ------
     RuntimeError
-        ``--confirm-spend`` before any price was shown (nothing sent).
+        ``--confirm-spend`` before any price was shown, or the price now is higher than the one
+        shown (nothing sent).
     """
 
     if is_legacy(desk):
         return None
     key = f"{kind}-ep{state.episode_ordinal:02d}"
+    now = round(float(STILL_USD) * count, 2) if usd is None else round(usd, 2)
     if confirm_spend:
         if key in state.drawing_estimates:
+            shown = state.drawing_estimates[key]
+            if usd is not None and now > shown + 0.001:
+                raise RuntimeError(
+                    f"Stopped, nothing drawn: the {kind} price is now ${now:.2f}, not the ${shown:.2f} that "
+                    f"was shown. Run `fictora-produce step --desk {desk}` without --confirm-spend, show "
+                    "the human the new number, then confirm."
+                )
             return None
         raise RuntimeError(
             f"Stopped, nothing drawn: no price shown for the {kind} yet. Run `fictora-produce step "
             f"--desk {desk}` without --confirm-spend, show the human the number, then confirm."
         )
-    usd = round(float(STILL_USD) * count, 2)
+    usd = now
     state.drawing_estimates[key] = usd
     save_production(desk, state)
-    what = (
+    what = what or (
         f"{count} character picture(s)"
         if kind == "plates"
         else f"{count} storyboard(s), one a take; then the server draws a picture of each new "
@@ -2033,15 +2092,23 @@ def run_step(
                 )
                 if voices_first:
                     raise RuntimeError(voices_first)
+            cast_count = (
+                len(owing) if owing is not None else len(drawn_cast_rows(spine_now))
+            )
+            plates_usd, plates_what = plates_price(
+                run,
+                state.spine_id,
+                cast_count=cast_count,
+                kit_objects=len(objects_owed),
+            )
             priced = drawing_spend_stop(
                 desk,
                 state,
                 kind="plates",
-                count=(
-                    len(owing) if owing is not None else len(drawn_cast_rows(spine_now))
-                )
-                + len(objects_owed),
+                count=cast_count + len(objects_owed),
                 confirm_spend=confirm_spend,
+                usd=plates_usd,
+                what=plates_what,
             )
             if priced is not None:
                 return priced

@@ -26,6 +26,7 @@ from creation.prop_commands import (
     _save_pictures,
     draw_owed_pictures,
 )
+from creation.story_objects import finite_usd as _usd
 from creation.story_objects import owed_digest, owed_pictures
 
 DRAW_PROPS_MAX_USD = 1.00
@@ -264,14 +265,6 @@ def run_backdate_props(
         print(f"  {result.get('name')}{prop_id}: {said}", file=out)
     print("Free; nothing was drawn or paid.", file=out)
     return answer
-
-
-def _usd(value: Any) -> float | None:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None
-    if not math.isfinite(value) or value < 0:
-        return None
-    return float(value)
 
 
 def _names(items: Sequence[tuple[str, str]]) -> str:
