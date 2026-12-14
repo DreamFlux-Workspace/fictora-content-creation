@@ -776,7 +776,7 @@ def started_nothing(exc: ApiRefused) -> bool:
 
 RESEND_REFUSED = (
     "The server refused a resend, but the first send may have started a job; nothing more "
-    "was sent. Check `status` before running again."
+    "was sent. Check `fictora-produce status --desk D` before running again."
 )
 
 
