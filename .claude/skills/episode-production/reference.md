@@ -478,6 +478,8 @@ uv run fictora-produce redraw-board --desk D --episode N --take tK --cause "why"
 uv run fictora-produce redraw-plate --desk D --cast NAME --note "what to change"   # one character, $0.30 (`plates --cast` is retired: a pointer, exit 2)
 uv run fictora-produce redraw-plate --desk D --cast NAME --note "..." --fresh     # from scratch off the card (no old plate as reference); same $0.30
 uv run fictora-produce props --desk D                                           # the story's objects: id, picture state, file; free
+uv run fictora-produce props --desk D --missing                                 # objects the brief lists with no record yet (server's list); free, adds nothing
+uv run fictora-produce props --desk D --add "NAME" ["NAME" ...]                 # add the objects the human named (exact names from --missing); free, draws nothing
 uv run fictora-produce redraw-prop --desk D --prop NAME --note "what is wrong"   # asks first (total, nothing sent); add --confirm-spend after the yes
 uv run fictora-produce keep-prop --desk D --prop NAME                           # yes to an object the server suggested; free; the server then draws it once
 uv run fictora-produce remove-prop --desk D --prop NAME                         # take an object off the story; free; refused once a board is drawn
