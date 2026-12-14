@@ -30,7 +30,7 @@ desk with a versioned name, and never approves (the human's yes goes through
 - ``redraw-plate --cast X --note "..."``: note one character, then redraw only their plate (one still).
 - ``props`` / ``keep-prop --prop X`` / ``redraw-prop --prop X --note "..."`` / ``remove-prop --prop X``: the
   story's objects (:mod:`creation.prop_commands`): list free, keep one the server suggested (free; the server then
-  draws its picture once), redraw one picture ($0.30 each drawn; asks first, draws on ``--confirm-spend``),
+  draws its picture once), redraw one picture ($0.30 each drawn; asks first, draws on ``--confirm-spend``; ``--note-only`` only marks it, free),
   remove free.
 - ``check-lines``: were the approved lines in the take's instructions, which shot and board row each fell in,
   and is its on-screen speaker in that row (take facts and board frames, never the prompt)?

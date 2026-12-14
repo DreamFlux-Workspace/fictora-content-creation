@@ -323,6 +323,53 @@ def test_note_only_posts_the_note_once_and_draws_and_prices_nothing(
     assert "already carries this note" in again.getvalue()
 
 
+def test_note_only_on_an_object_with_a_note_already_and_no_picture_posts_nothing(
+    desk: Path, api: FakeApi
+) -> None:
+    _serve(api)
+    api.spine_doc["media_assets"] = []
+    api.spine_doc["props"][0]["creator_notes"] = [{"note_id": "pn0", "text": NOTE}]
+
+    with pytest.raises(CommandStopped, match="has no picture yet"):
+        _note_only(desk)
+
+    assert api.posted(REDRAW) == []
+
+
+@pytest.mark.parametrize(
+    ("over", "assets", "words"),
+    [
+        (
+            {"proposed": True},
+            True,
+            "is only a suggestion; keep it first with `keep-prop`.",
+        ),
+        ({}, False, "has no picture yet; `draw-props` draws it without a note."),
+    ],
+)
+def test_note_only_refuses_a_suggestion_or_an_object_with_no_picture(
+    desk: Path,
+    api: FakeApi,
+    capsys: pytest.CaptureFixture[str],
+    over: dict[str, Any],
+    assets: bool,
+    words: str,
+) -> None:
+    _serve(api)
+    api.spine_doc["props"][0].update(over)
+    if not assets:
+        api.spine_doc["media_assets"] = []
+
+    code = produce_main(
+        ["redraw-prop", "--desk", str(desk), "--prop", "Wooden Sign", "--note", NOTE]
+        + ["--note-only"]
+    )
+
+    assert code == 2
+    assert f"Wooden Sign {words}" in capsys.readouterr().err
+    assert api.posted(REDRAW) == [] and api.posted(ENROL) == []
+
+
 @pytest.mark.parametrize("flag", ["--confirm-spend", "--fresh"])
 def test_note_only_is_refused_with_confirm_spend_or_fresh(
     desk: Path, api: FakeApi, flag: str, capsys: pytest.CaptureFixture[str]

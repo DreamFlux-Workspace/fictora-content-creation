@@ -461,7 +461,15 @@ def run_redraw_prop(
             )
             return None
         if note_only:
-            if already and now == "stale-redraw-asked":
+            if now == "suggested":
+                raise CommandStopped(
+                    f"{name} is only a suggestion; keep it first with `keep-prop`. Nothing was sent."
+                )
+            if now == "none":
+                raise CommandStopped(
+                    f"{name} has no picture yet; `draw-props` draws it without a note. Nothing was sent."
+                )
+            if already:
                 print(
                     f"{name} already carries this note and is marked for redraw. Nothing was sent.",
                     file=out,
@@ -515,7 +523,6 @@ def run_redraw_prop(
             file=out,
         )
         if not already or (fresh and now in ("drawn", "approved")):
-            # The server's redraw body is ``{spine_version, text}``: --fresh changes only the job key.
             _post_note(run, state.spine_id, spine, prop_id, note)
             spine = run.spine(state.spine_id or "")
         else:
