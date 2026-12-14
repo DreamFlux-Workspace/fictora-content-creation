@@ -350,6 +350,20 @@ def test_note_only_posts_the_note_once_and_draws_and_prices_nothing(
     assert "already carries this note" in again.getvalue()
 
 
+def test_note_only_still_marks_while_suggested_objects_wait(
+    desk: Path, api: FakeApi
+) -> None:
+    count = _serve(api)
+    api.spine_doc["props"].append(
+        _sign(prop_id="prop_lamp", name="Paper lamp", proposed=True)
+    )
+
+    assert _note_only(desk) is None
+
+    assert api.posted(REDRAW) == [{"spine_version": "v5", "text": NOTE}]
+    assert api.posted(ENROL) == [] and count["enrol"] == 0
+
+
 def test_note_only_on_an_object_with_a_note_already_and_no_picture_posts_nothing(
     desk: Path, api: FakeApi
 ) -> None:
