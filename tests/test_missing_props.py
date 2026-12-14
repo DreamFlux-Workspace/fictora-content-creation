@@ -848,3 +848,29 @@ def test_a_saved_job_that_ended_is_never_sent_again_under_the_old_yes(
     assert "draw-props-batch" not in production.pending
     assert not any(unit.startswith("props-owed-") for unit in production.pending)
     assert load_series(desk).spend_log == []
+
+
+def test_a_saved_job_running_at_the_first_look_that_then_fails_is_not_sent_again(
+    desk: Path, api: FakeApi, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _owed_story(api)
+    _cut_off_while_watching(desk, api, monkeypatch)
+    api.routes[("GET", "/v1/video-generations/job_props_1")] = {
+        "job_id": "job_props_1",
+        "status": "running",
+    }
+    api.jobs["job_props_1"] = {
+        "job_id": "job_props_1",
+        "status": "failed",
+        "error": {"code": "provider_failed", "message": "the picture service failed"},
+    }
+
+    with pytest.raises(CommandStopped):
+        mp.run_draw_props(desk, confirm_spend=True, out=io.StringIO())
+
+    assert len(api.posted(ENROL)) == 1, "picked up, never sent again"
+    assert "draw-props-batch" not in load_production(desk).pending
+    with pytest.raises(CommandStopped, match="did NOT draw"):
+        mp.run_draw_props(desk, confirm_spend=True, out=io.StringIO())
+    assert len(api.posted(ENROL)) == 1, "the old yes never sends again"
+    assert load_series(desk).spend_log == []

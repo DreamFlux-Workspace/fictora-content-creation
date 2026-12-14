@@ -38,7 +38,6 @@ import httpx
 from creation import orchestrate as _orchestrate
 from creation.board_note import CAST_NOTE_MAX, check_note_length
 from creation.episode_commands import (
-    RESTARTABLE_JOB_STATUSES,
     STALE_DRAW_CODE,
     CommandStopped,
     _desk_session,
@@ -475,11 +474,6 @@ def run_redraw_prop(
                     "then run it again on its own line."
                 )
             return None
-        ended = drop_ended_job(desk, run, price_key)
-        if ended:
-            raise CommandStopped(
-                f"{ended} Run redraw-prop again without --confirm-spend for a fresh price."
-            )
         print(
             f"Redrawing {name} with the human's yes: {count} picture(s), ${usd:.2f}.",
             file=out,
@@ -565,47 +559,6 @@ def run_redraw_prop(
     return path
 
 
-def drop_ended_job(desk: Path, run: Any, unit: str) -> str | None:
-    """Forget ``unit``'s saved job when it ended failed or cancelled, so it is never sent again under the old yes.
-
-    Parameters
-    ----------
-    desk
-        Series desk.
-    run
-        The desk's open session.
-    unit
-        The job's unit name.
-
-    Returns
-    -------
-    str | None
-        What to tell the operator when the saved job had ended (it is then dropped and the next
-        send gets a new key), else ``None``.
-    """
-
-    production = load_production(desk)
-    job_id = (production.pending.get(unit) or {}).get("job_id")
-    if not job_id:
-        return None
-    code, payload = run.get_optional(
-        f"/v1/video-generations/{quote(str(job_id), safe='')}"
-    )
-    status = (
-        payload.get("status") if code == 200 and isinstance(payload, Mapping) else None
-    )
-    if status not in RESTARTABLE_JOB_STATUSES:
-        return None
-    production.pending.pop(unit, None)
-    production.attempts[unit] = production.attempts.get(unit, 0) + 1
-    production.drawing_estimates.pop(unit, None)
-    save_production(desk, production)
-    return (
-        f"The picture job from the earlier yes ({job_id}) ended {status}; nothing more was sent "
-        "and nothing was booked from it."
-    )
-
-
 class StoryChanged(CommandStopped):
     """The story changed after the price was shown; the picture job was refused and nothing more is sent."""
 
@@ -652,6 +605,8 @@ def draw_owed_pictures(
     ------
     StoryChanged
         The server refused the job because the story changed.
+    JobEnded
+        The saved job had ended failed or cancelled; it is never sent again under the old price.
     CommandStopped
         The job failed.
     """
@@ -673,6 +628,7 @@ def draw_owed_pictures(
             body=enrol,
             video_route=True,
             deadline_seconds=PICTURE_DEADLINE_SECONDS,
+            restart_dead=False,
         )
     except CommandStopped as exc:
         if STALE_DRAW_CODE in str(exc):
@@ -862,7 +818,6 @@ __all__ = [
     "STORY_CHANGED_MESSAGE",
     "StoryChanged",
     "draw_owed_pictures",
-    "drop_ended_job",
     "redraw_price_message",
     "find_prop",
     "local_pictures",

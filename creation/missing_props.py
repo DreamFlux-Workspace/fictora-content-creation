@@ -11,6 +11,7 @@ from typing import Any
 
 from creation.episode_commands import (
     CommandStopped,
+    JobEnded,
     _desk_session,
     _hold_for_look,
     _hold_for_pitch,
@@ -24,7 +25,6 @@ from creation.prop_commands import (
     _error_code,
     _save_pictures,
     draw_owed_pictures,
-    drop_ended_job,
 )
 from creation.story_objects import owed_digest, owed_pictures
 
@@ -464,7 +464,7 @@ def _run_batch_job(
         draw_owed_pictures(
             desk, run, spine, unit=unit, terminal_name=f"{unit}-terminal"
         )
-    except StoryChanged:
+    except (StoryChanged, JobEnded):
         _drop_batch(desk, unit)
         raise
     except CommandStopped:
@@ -507,10 +507,6 @@ def _resume_batch(
         file=out,
     )
     if unit in load_production(desk).pending:
-        ended = drop_ended_job(desk, run, unit)
-        if ended:
-            _drop_batch(desk, unit)
-            raise CommandStopped(f"{ended} Run draw-props again for a fresh price.")
         _run_batch_job(desk, run, batch, run.spine(spine_id), out)
     return _finish_batch(desk, run, ep, batch, out)
 
