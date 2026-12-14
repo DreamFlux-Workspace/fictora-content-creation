@@ -129,8 +129,11 @@ def turbo_take_usd(seconds: float = 15.0) -> float:
 
 
 #: Plate and board prices ``step`` has shown (``step --confirm-spend`` needs one on new desks).
+#: A shown plates price high enough for any fixture's cast and objects.
+ANY_PLATES_PRICE = 5.00
+
 SHOWN_PRICES = {
-    f"{kind}-ep{episode:02d}": 0.30 if kind == "boards" else 5.00
+    f"{kind}-ep{episode:02d}": 0.30 if kind == "boards" else ANY_PLATES_PRICE
     for kind in ("plates", "boards")
     for episode in range(1, 6)
 }

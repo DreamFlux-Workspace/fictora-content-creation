@@ -15,6 +15,8 @@ import pytest
 
 from conftest import set_phase
 from creation import orchestrate
+from creation.ops.floor import take_job_booked
+from creation.ops.state import load_series
 from creation.production_state import load_production
 from fake_api import FakeApi
 
@@ -137,3 +139,45 @@ def test_the_confirm_draws_at_the_price_that_was_shown(
     orchestrate.run_step(desk, confirm_spend=True)
 
     assert api.posted("/v1/spines/sp1/cast/enrol")
+
+
+@pytest.mark.parametrize("status", [500, 503, 403])
+def test_an_unreadable_object_price_stops_the_show_and_sends_nothing(
+    desk: Path, api: FakeApi, status: int
+) -> None:
+    api.spine_doc["props"] = [KEPT]
+    set_phase(desk, "ready_cast_enrol")
+    api.routes[("GET", MISSING)] = (status, {"error": {"code": "x"}})
+
+    with pytest.raises(RuntimeError, match=rf"HTTP {status}\); nothing was sent"):
+        orchestrate.run_step(desk)
+
+    assert "plates-ep01" not in load_production(desk).drawing_estimates
+
+
+@pytest.mark.parametrize("status", [500, 503, 403])
+def test_an_unreadable_object_price_stops_the_confirm_and_sends_nothing(
+    desk: Path, api: FakeApi, status: int
+) -> None:
+    _plates_price(desk, api, [SUGGESTED], {"pictures_owed": 1, "draw_cost_usd": 0.30})
+    api.routes[("GET", MISSING)] = (status, {"error": {"code": "x"}})
+
+    with pytest.raises(RuntimeError, match=rf"HTTP {status}\); nothing was sent"):
+        orchestrate.run_step(desk, confirm_spend=True)
+
+    assert not api.posted("/v1/spines/sp1/cast/enrol")
+
+
+def test_the_ledger_books_the_confirmed_server_object_price_once(
+    desk: Path, api: FakeApi
+) -> None:
+    _plates_price(desk, api, [SUGGESTED], {"pictures_owed": 1, "draw_cost_usd": 0.30})
+    api.routes[("POST", "/v1/spines/sp1/cast/enrol")] = {"job_id": "job_cast"}
+    api.jobs["job_cast"] = {"status": "completed", "job_id": "job_cast"}
+
+    orchestrate.run_step(desk, confirm_spend=True)
+
+    log = {e.unit: e for e in load_series(desk).spend_log}
+    assert log["object pictures (server price)"].usd == pytest.approx(0.30)
+    assert log["object pictures (server price)"].job_id == "job_cast"
+    assert take_job_booked(desk, "job_cast")

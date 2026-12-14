@@ -292,8 +292,12 @@ def finite_usd(value: Any) -> float | None:
     return float(value)
 
 
+class ObjectPriceUnreadable(RuntimeError):
+    """The server's object price could not be read (not an older server): nothing may be priced or sent."""
+
+
 def server_objects_owed(run: Any, spine_id: str) -> tuple[int, float] | None:
-    """The server's own count and price of the object pictures its picture job draws, or ``None``.
+    """The server's count and price of every object picture its picture job draws, story-wide.
 
     Reads ``GET /v1/spines/{id}/story-objects/missing`` (``pictures_owed``, ``draw_cost_usd``), the
     same answer ``draw-props`` prices from. The kit never prices objects itself.
@@ -308,12 +312,23 @@ def server_objects_owed(run: Any, spine_id: str) -> tuple[int, float] | None:
     Returns
     -------
     tuple[int, float] | None
-        ``(pictures_owed, draw_cost_usd)``; ``None`` for an older server (no route, no field, or a
-        count or price that is not a number).
+        ``(pictures_owed, draw_cost_usd)``; ``None`` for an older server (route absent, 404 or 405,
+        or a 200 without a usable count and price).
+
+    Raises
+    ------
+    ObjectPriceUnreadable
+        Any other status (a 5xx, 401, 403): the server may be pricing higher than the kit knows.
     """
 
     status, report = run.get_optional(f"/v1/spines/{spine_id}/story-objects/missing")
-    if status != 200 or not isinstance(report, Mapping):
+    if status in (404, 405):
+        return None
+    if status != 200:
+        raise ObjectPriceUnreadable(
+            f"Could not read the server's object price (HTTP {status}); nothing was sent. Run again."
+        )
+    if not isinstance(report, Mapping):
         return None
     owed = report.get("pictures_owed")
     usd = finite_usd(report.get("draw_cost_usd"))
@@ -387,6 +402,7 @@ __all__ = [
     "new_objects_notice",
     "object_picture_urls",
     "objects_owing_approval",
+    "ObjectPriceUnreadable",
     "finite_usd",
     "objects_to_draw",
     "server_objects_owed",
