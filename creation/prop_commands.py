@@ -490,54 +490,20 @@ def run_redraw_prop(
                 f"[object] {name} already carries this note; not added again.",
                 file=sys.stderr,
             )
-        before_cast, before_props = owed_pictures(spine)
-        terminal: dict[str, Any] = {}
-        for attempt in (1, 2):
-            enrol = reuse_generation_body(
-                prompt=scene_prompt(spine, state.prompt),
-                spine=spine,
-                preset_id=state.preset_id,
-                preset_version=state.preset_version,
-            )
-            try:
-                terminal = run_unit(
-                    desk,
-                    run,
-                    unit=price_key,
-                    path=f"/v1/spines/{state.spine_id}/cast/enrol",
-                    body=enrol,
-                    video_route=True,
-                    deadline_seconds=PICTURE_DEADLINE_SECONDS,
-                )
-            except CommandStopped as exc:
-                if attempt == 2 or STALE_DRAW_CODE not in str(exc):
-                    raise
-                print(
-                    f"[object] the story changed while {name}'s picture was being drawn ({STALE_DRAW_CODE}); "
-                    "reading it again and drawing once more (the note is not sent again).",
-                    file=sys.stderr,
-                )
-                spine = run.spine(state.spine_id or "")
-                continue
-            break
-        _save_desk_json(desk, f"prop-redraw-{prop_id}-terminal", terminal)
-        spine = run.spine(state.spine_id or "")
-        save_spine_snapshot(desk, ep, spine)
+        spine, drawn_props, drawn_cast = draw_owed_pictures(
+            desk,
+            run,
+            spine,
+            unit=price_key,
+            what=f"{name}'s picture",
+            terminal_name=f"prop-redraw-{prop_id}-terminal",
+        )
         if picture_state(spine, prop_id) not in ("drawn", "approved"):
             raise CommandStopped(
                 f"the picture job finished but {name} has no new picture on the story "
                 "(the server may have handed back an earlier job). Nothing was booked; "
                 "check `fictora-produce props` and tell the Fictora team."
             )
-        after_cast, after_props = owed_pictures(spine)
-        drawn_props = [
-            (pid, n)
-            for pid, n in before_props
-            if pid not in {p for p, _ in after_props}
-        ]
-        drawn_cast = [
-            (cid, n) for cid, n in before_cast if cid not in {c for c, _ in after_cast}
-        ]
         if prop_id not in {pid for pid, _ in drawn_props}:
             drawn_props.insert(0, (prop_id, name))
         path = _save_pictures(desk, spine, ep=ep, props=drawn_props, cast=drawn_cast)[
@@ -585,6 +551,86 @@ def run_redraw_prop(
             file=out,
         )
     return path
+
+
+def draw_owed_pictures(
+    desk: Path,
+    run: Any,
+    spine: Mapping[str, Any],
+    *,
+    unit: str,
+    what: str,
+    terminal_name: str,
+) -> tuple[dict[str, Any], list[tuple[str, str]], list[tuple[str, str]]]:
+    """Run one picture job (``cast/enrol``) under ``unit``'s key; the server draws only what the story owes.
+
+    The key is ``<desk prefix>-<unit>-aN`` (:func:`run_unit`), so a run cut off
+    mid-job picks up the same job. A story that changed mid-draw
+    (:data:`STALE_DRAW_CODE`) is read again and drawn once more. The desk's
+    phase is never changed.
+
+    Parameters
+    ----------
+    desk
+        Series desk.
+    run
+        The desk's open session.
+    spine
+        The story as read before the job.
+    unit
+        The job's unit name; its own per command so it never collides with the plates step.
+    what
+        What is being drawn, for the retry line.
+    terminal_name
+        Name of the desk JSON the finished job is saved under.
+
+    Returns
+    -------
+    tuple
+        The story after the job, then the objects and the characters whose picture was drawn
+        (owed before, no longer owed after), each ``(id, name)``.
+    """
+
+    state = load_production(desk)
+    before_cast, before_props = owed_pictures(spine)
+    terminal: dict[str, Any] = {}
+    for attempt in (1, 2):
+        enrol = reuse_generation_body(
+            prompt=scene_prompt(spine, state.prompt),
+            spine=spine,
+            preset_id=state.preset_id,
+            preset_version=state.preset_version,
+        )
+        try:
+            terminal = run_unit(
+                desk,
+                run,
+                unit=unit,
+                path=f"/v1/spines/{state.spine_id}/cast/enrol",
+                body=enrol,
+                video_route=True,
+                deadline_seconds=PICTURE_DEADLINE_SECONDS,
+            )
+        except CommandStopped as exc:
+            if attempt == 2 or STALE_DRAW_CODE not in str(exc):
+                raise
+            print(
+                f"[object] the story changed while {what} was being drawn ({STALE_DRAW_CODE}); "
+                "reading it again and drawing once more (no note is sent again).",
+                file=sys.stderr,
+            )
+            spine = run.spine(state.spine_id or "")
+            continue
+        break
+    _save_desk_json(desk, terminal_name, terminal)
+    after = run.spine(state.spine_id or "")
+    save_spine_snapshot(desk, state.episode_ordinal, after)
+    after_cast, after_props = owed_pictures(after)
+    still_props = {p for p, _ in after_props}
+    still_cast = {c for c, _ in after_cast}
+    drawn_props = [(pid, n) for pid, n in before_props if pid not in still_props]
+    drawn_cast = [(cid, n) for cid, n in before_cast if cid not in still_cast]
+    return after, drawn_props, drawn_cast
 
 
 def _save_pictures(
@@ -757,6 +803,7 @@ def run_remove_prop(desk: Path, *, prop: str, out: Any = None) -> list[Path]:
 
 __all__ = [
     "REDRAW_COST_ADVICE",
+    "draw_owed_pictures",
     "redraw_price_message",
     "find_prop",
     "local_pictures",

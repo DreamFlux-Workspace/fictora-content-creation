@@ -8125,6 +8125,7 @@ EPISODE_COMMANDS = frozenset(
         "props",
         "keep-prop",
         "redraw-prop",
+        "draw-props",
         "remove-prop",
         "check-lines",
         "film",
@@ -9011,6 +9012,34 @@ def add_episode_parsers(
         metavar="NAME",
         help="Add these objects (exact names from --missing) to the story. Free; draws nothing.",
     )
+    props_extra.add_argument(
+        "--backdate",
+        nargs="+",
+        metavar="NAME",
+        help="Move these late object records (names from --missing) back to the first episode whose boards "
+        "show them. Free; draws nothing.",
+    )
+    props_draw = sub.add_parser(
+        "draw-props",
+        help=(
+            "Draw every object picture the story owes, in one picture job, whatever episode the desk is on. "
+            "The first run prints the server's price and sends nothing; --confirm-spend after the human's yes "
+            "draws. The step is unchanged."
+        ),
+    )
+    props_draw.add_argument("--desk", type=Path, required=True)
+    props_draw.add_argument(
+        "--confirm-spend",
+        action="store_true",
+        help="The human said yes to the price the first run printed (always needed to draw).",
+    )
+    props_draw.add_argument(
+        "--max-usd",
+        type=float,
+        default=1.00,
+        help="The most the batch may cost (default $1.00); a higher server price is refused. "
+        "Raise it only when the human said yes to that price.",
+    )
     prop_redraw = sub.add_parser(
         "redraw-prop",
         help=(
@@ -9443,16 +9472,25 @@ def dispatch_episode(args: argparse.Namespace) -> int:
 
             emotion_commands.run_emotion_cli(args)
             return 0
-        if args.command in ("props", "keep-prop", "redraw-prop", "remove-prop"):
-            from creation import prop_commands
+        if args.command in (
+            "props",
+            "keep-prop",
+            "redraw-prop",
+            "remove-prop",
+            "draw-props",
+        ):
+            from creation import missing_props, prop_commands
 
-            if args.command == "props" and (args.missing or args.add):
-                from creation import missing_props
-
-                if args.missing:
-                    missing_props.run_missing_props(args.desk)
-                else:
-                    missing_props.run_add_props(args.desk, args.add)
+            if args.command == "draw-props":
+                missing_props.run_draw_props(
+                    args.desk, confirm_spend=args.confirm_spend, max_usd=args.max_usd
+                )
+            elif args.command == "props" and args.missing:
+                missing_props.run_missing_props(args.desk)
+            elif args.command == "props" and args.add:
+                missing_props.run_add_props(args.desk, args.add)
+            elif args.command == "props" and args.backdate:
+                missing_props.run_backdate_props(args.desk, args.backdate)
             elif args.command == "props":
                 prop_commands.run_props(args.desk)
             elif args.command == "keep-prop":
