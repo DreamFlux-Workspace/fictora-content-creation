@@ -120,7 +120,8 @@ def run_add_props(
     Returns
     -------
     Mapping[str, Any]
-        The server's answer: per-name ``results``, ``pictures_owed`` and ``draw_cost_usd``.
+        The server's answer: per-name ``results``, ``pictures_owed``, ``draw_cost_usd`` (the total) and ``sheets``
+        (left out by an older server).
 
     Raises
     ------
@@ -151,8 +152,14 @@ def run_add_props(
             file=out,
         )
     cost = answer.get("draw_cost_usd")
+    sheets = answer.get("sheets")
+    shared = (
+        f"; {sheets} sheet(s) draw several of them as one picture"
+        if isinstance(sheets, int) and sheets > 0
+        else ""
+    )
     price = (
-        f" (an object picture is about ${float(cost):.2f})"
+        f" (drawing them costs about ${float(cost):.2f} in all{shared})"
         if isinstance(cost, (int, float))
         else ""
     )
