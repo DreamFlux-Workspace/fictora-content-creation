@@ -26,7 +26,7 @@ from creation.prop_commands import (
     _save_pictures,
     draw_owed_pictures,
 )
-from creation.story_objects import owed_digest, owed_pictures
+from creation.story_objects import owed_digest, owed_pictures, suggested_objects
 
 DRAW_PROPS_MAX_USD = 1.00
 _BATCH = "draw-props-batch"
@@ -585,9 +585,16 @@ def run_draw_props(
                 file=out,
             )
             return []
+        spine = run.spine(state.spine_id or "")
+        waiting = suggested_objects(spine)
+        if waiting:
+            raise CommandStopped(
+                f"{len(waiting)} suggested object(s) are waiting: {_names(waiting)}. The picture job would draw "
+                "them too, so keep each with `keep-prop` or remove it with `remove-prop` first, then run "
+                "draw-props again. Nothing was sent."
+            )
         cost = report.get("draw_cost_usd")
         usd = _usd(cost)
-        spine = run.spine(state.spine_id or "")
         cast_owed, props_owed = owed_pictures(spine)
         unit = f"props-owed-{owed_digest([pid for pid, _ in props_owed])}"
         if usd is None:
