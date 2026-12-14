@@ -22,7 +22,10 @@ def _script_owed() -> ApiRefused:
             "error": {
                 "code": "prior_episode_not_approved",
                 "message": "Approve episode 2's script before writing episode 3.",
-                "details": {"blocking_episode_ordinal": 2, "missing_gate": "episode_script_approval"},
+                "details": {
+                    "blocking_episode_ordinal": 2,
+                    "missing_gate": "episode_script_approval",
+                },
             }
         },
     )
@@ -41,5 +44,10 @@ def test_author_names_the_script_yes_it_waits_for(desk: Path, api: FakeApi) -> N
 
 
 def test_another_refusal_is_left_as_the_server_said_it() -> None:
-    assert ec.unapproved_prior_episode(api_refused(409, "invalid_extension_ordinal", AUTHOR)) is None
+    assert (
+        ec.unapproved_prior_episode(
+            api_refused(409, "invalid_extension_ordinal", AUTHOR)
+        )
+        is None
+    )
     assert ec.unapproved_prior_episode(_script_owed()) == 2

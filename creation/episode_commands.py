@@ -1279,10 +1279,18 @@ def unapproved_prior_episode(exc: ApiRefused) -> int | None:
     """
 
     error = exc.body.get("error") if isinstance(exc.body, Mapping) else None
-    if exc.status != 409 or not isinstance(error, Mapping) or error.get("code") != "prior_episode_not_approved":
+    if (
+        exc.status != 409
+        or not isinstance(error, Mapping)
+        or error.get("code") != "prior_episode_not_approved"
+    ):
         return None
     details = error.get("details")
-    blocking = details.get("blocking_episode_ordinal") if isinstance(details, Mapping) else None
+    blocking = (
+        details.get("blocking_episode_ordinal")
+        if isinstance(details, Mapping)
+        else None
+    )
     return blocking if isinstance(blocking, int) else None
 
 
