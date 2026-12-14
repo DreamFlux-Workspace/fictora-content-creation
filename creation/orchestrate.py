@@ -1656,7 +1656,7 @@ def save_new_object_pictures(
 
 
 def plates_price(
-    run: Any, spine_id: str, *, cast_count: int, kit_objects: int
+    run: Any, spine_id: str, *, cast_count: int, kit_objects: int, legacy: bool = False
 ) -> tuple[float, str, float, int | None]:
     """The plates step's price: the cast at the still price, the objects at the server's price.
 
@@ -1675,6 +1675,8 @@ def plates_price(
         Character pictures this step draws.
     kit_objects
         Kept objects the kit sees owed a picture.
+    legacy
+        A desk from before 6 Oct 2026 never shows a price, so the server is not read.
 
     Returns
     -------
@@ -1689,7 +1691,7 @@ def plates_price(
     """
 
     kit_usd = round(float(STILL_USD) * kit_objects, 2)
-    server = server_objects_owed(run, spine_id)
+    server = None if legacy else server_objects_owed(run, spine_id)
     objects, objects_usd, note = kit_objects, kit_usd, ""
     if server is None:
         if kit_objects:
@@ -2120,6 +2122,7 @@ def run_step(
                 state.spine_id,
                 cast_count=cast_count,
                 kit_objects=len(objects_owed),
+                legacy=is_legacy(desk),
             )
             priced = drawing_spend_stop(
                 desk,
@@ -2185,49 +2188,68 @@ def run_step(
             finally:
                 fetch.close()
             # Paid: the cast plates, and the object pictures at the price re-read at confirm,
-            # only when the job drew them.
+            # pro rata to the pictures the job drew. A legacy desk keeps its old flat booking.
             cast_plates = len(paths)
             enrol_job = enrolment.job_id or None
-            object_booking = 0.0
-            if objects_usd > 0 and not (enrol_job and take_job_booked(desk, enrol_job)):
-                try:
-                    owed_after = server_objects_owed(run, state.spine_id)
-                    verified = True
-                except ObjectPriceUnreadable:
-                    owed_after, verified = None, False
-                if owed_before is not None and owed_after is not None:
-                    drew = owed_after[0] < owed_before
-                else:
-                    drew = len(objects_owed) > len(objects_to_draw(spine, episode=ep))
-                if drew or not verified:
-                    object_booking = objects_usd
-                    if not verified:
+            object_booking, object_unit = 0.0, "object pictures (server price)"
+            drawn_objects = len(objects_owed) - len(objects_to_draw(spine, episode=ep))
+            if is_legacy(desk):
+                if paths or drawn_objects:
+                    record_spend(
+                        desk,
+                        episode=ep,
+                        usd=round(float(STILL_USD) * (len(paths) + drawn_objects), 2),
+                        unit=f"plates x{len(paths)}"
+                        + (
+                            f" + object pictures x{drawn_objects}"
+                            if drawn_objects
+                            else ""
+                        ),
+                    )
+            else:
+                if objects_usd > 0 and not (
+                    enrol_job and take_job_booked(desk, enrol_job)
+                ):
+                    try:
+                        owed_after = server_objects_owed(run, state.spine_id)
+                        verified = True
+                    except ObjectPriceUnreadable:
+                        owed_after, verified = None, False
+                    if owed_before is not None and owed_after is not None:
+                        before, drawn = owed_before, owed_before - owed_after[0]
+                    else:
+                        before, drawn = len(objects_owed), drawn_objects
+                    if drawn > 0 and before > 0 and verified:
+                        object_booking = round(objects_usd * drawn / before, 2)
+                        object_unit = f"object pictures x{drawn} of {before} (server price, pro rata)"
+                    elif not verified:
+                        object_booking = objects_usd
                         _note(
                             ep_dir,
                             "Object pictures booked at the confirmed price, unverified: the server's count "
                             "could not be re-read after the job.",
                         )
-                else:
-                    _note(
-                        ep_dir,
-                        "No object picture was drawn by this job (the server's owed count did not drop): "
-                        "no object line was booked.",
+                    else:
+                        _note(
+                            ep_dir,
+                            "No object picture was drawn by this job (the server's owed count did not drop): "
+                            "no object line was booked.",
+                        )
+                if cast_plates:
+                    record_spend(
+                        desk,
+                        episode=ep,
+                        usd=round(float(STILL_USD) * cast_plates, 2),
+                        unit=f"plates x{cast_plates}",
                     )
-            if cast_plates:
-                record_spend(
-                    desk,
-                    episode=ep,
-                    usd=round(float(STILL_USD) * cast_plates, 2),
-                    unit=f"plates x{cast_plates}",
-                )
-            if object_booking:
-                record_spend(
-                    desk,
-                    episode=ep,
-                    usd=round(object_booking, 2),
-                    unit="object pictures (server price)",
-                    job_id=enrol_job,
-                )
+                if object_booking:
+                    record_spend(
+                        desk,
+                        episode=ep,
+                        usd=object_booking,
+                        unit=object_unit,
+                        job_id=enrol_job,
+                    )
             object_paths.extend(
                 str(path) for path in save_new_object_pictures(desk, spine, episode=ep)
             )
