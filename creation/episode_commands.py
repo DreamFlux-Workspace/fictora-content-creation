@@ -137,6 +137,7 @@ from creation.ops.floor import (
     record_verdict,
 )
 from creation.ops.folder import next_versioned_path
+from creation.picture_refresh import refresh_changed_pictures
 from creation.ops.notes import append_run_note
 from creation.ops.state import GateRecord, episode_by_ordinal, load_series, save_series
 from creation.patch_refusal import (
@@ -5705,6 +5706,7 @@ def run_spine_refresh(desk: Path, *, out: Any = None) -> Path:
     finally:
         run.client.close()
     path = save_spine_snapshot(desk, state.episode_ordinal, spine)
+    refresh_changed_pictures(desk, spine, out=out)
     after = spine.get("spine_version")
     moved = "unchanged" if before == after else f"{before or 'none'} -> {after}"
     print(
