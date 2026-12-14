@@ -25,10 +25,10 @@ from creation import orchestrate
 from creation import prop_commands as pc
 from creation.cli_produce import main as produce_main
 from creation.episode_commands import CommandStopped
-from creation.harness.http_util import ApiRefused, ConnectionDropped
+from creation.harness.http_util import ConnectionDropped
 from creation.ops.state import load_series
 from creation.production_state import load_production
-from fake_api import FakeApi, png_bytes
+from fake_api import FakeApi, api_refused, png_bytes
 
 SIGN_ID = "prop_wooden_sign"
 REDRAW = f"/v1/spines/sp1/props/{SIGN_ID}/redraw"
@@ -425,19 +425,11 @@ def test_a_failed_redraw_job_forgets_the_price_so_the_old_yes_never_resends(
     assert load_series(desk).spend_log == []
 
 
-def _api_refused(status: int, code: str) -> ApiRefused:
-    return ApiRefused(
-        f"HTTP {status} POST {ENROL}: {code}: the server's own words",
-        status=status,
-        body={"error": {"code": code, "message": "the server's own words"}},
-    )
-
-
 def test_a_refused_redraw_job_forgets_the_price_and_the_key(
     desk: Path, api: FakeApi
 ) -> None:
     _serve(api)
-    api.routes[("POST", ENROL)] = _api_refused(409, "pitch_not_approved")
+    api.routes[("POST", ENROL)] = api_refused(409, "pitch_not_approved", ENROL)
 
     with pytest.raises(
         CommandStopped,
@@ -464,10 +456,11 @@ def test_a_refused_redraw_job_forgets_the_price_and_the_key(
     [
         httpx.ConnectError("connection refused"),
         httpx.ReadTimeout("timed out"),
-        _api_refused(500, "internal_error"),
-        _api_refused(409, "idempotency_conflict"),
+        api_refused(500, "internal_error", ENROL),
+        api_refused(409, "idempotency_conflict", ENROL),
+        api_refused(403, None, ENROL),
     ],
-    ids=["connect", "timeout", "5xx", "idempotency_conflict"],
+    ids=["connect", "timeout", "5xx", "idempotency_conflict", "no_drama_code"],
 )
 def test_a_redraw_send_with_no_clear_refusal_resumes_under_the_same_key(
     desk: Path, api: FakeApi, lost: BaseException
@@ -493,6 +486,33 @@ def test_a_redraw_send_with_no_clear_refusal_resumes_under_the_same_key(
     assert str(keys[0]).endswith(f"-prop-{SIGN_ID}-{_digest()}-a1")
     assert count["enrol"] == 1, "one job admitted in all"
     assert len(load_series(desk).spend_log) == 1
+
+
+def test_a_refused_redraw_resend_after_a_lost_answer_keeps_the_key_and_the_price(
+    desk: Path, api: FakeApi
+) -> None:
+    _serve(api)
+
+    def lost(*_a: Any) -> dict[str, Any]:
+        raise httpx.ReadTimeout("timed out")
+
+    api.routes[("POST", ENROL)] = lost
+    with pytest.raises(httpx.ReadTimeout):
+        _redraw(desk)
+    api.routes[("POST", ENROL)] = api_refused(409, "pitch_not_approved", ENROL)
+
+    with pytest.raises(CommandStopped, match="The server refused a resend"):
+        pc.run_redraw_prop(
+            desk, prop="Wooden Sign", note=NOTE, confirm_spend=True, out=io.StringIO()
+        )
+
+    unit = f"prop-{SIGN_ID}-{_digest()}"
+    production = load_production(desk)
+    assert production.pending[unit]["key"].endswith(f"-{unit}-a1")
+    assert unit in production.drawing_estimates
+    assert unit not in production.attempts, "no new key"
+    keys = _enrol_keys(api)
+    assert len(keys) == 2 and keys[0] == keys[1]
 
 
 @pytest.mark.parametrize("ended", ["failed", "cancelled"])

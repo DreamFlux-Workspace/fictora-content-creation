@@ -583,9 +583,11 @@ def run_unit(
     restart_dead
         A saved job that ended failed or cancelled is sent again under a new key; when False it
         is dropped and :class:`JobEnded` is raised, so a spend's yes never covers a second send.
-        When False a send the server refused (:func:`started_nothing`) is dropped the same way
-        and :class:`JobRefused` is raised: the server judges a resend on the story as it is
-        then and keeps no record of a refusal, so the old yes must not reach it.
+        When False a first send the server refused (:func:`started_nothing`) is dropped the
+        same way and :class:`JobRefused` is raised: the server judges a resend on the story as
+        it is then and keeps no record of a refusal, so the old yes must not reach it. A
+        refused resend keeps its key (the route's guards run before the replay, so the first
+        send's job may be running) and stops with :data:`RESEND_REFUSED`.
 
     Returns
     -------
@@ -618,6 +620,8 @@ def run_unit(
             "key": f"{state.idempotency_prefix}-{unit}-a{state.attempts.get(unit, 0) + 1}",
             "job_id": None,
         }
+        if not restart_dead:
+            pending["sent"] = False
         state.pending[unit] = pending
         save_production(desk, state)
     job_id = pending.get("job_id")
@@ -627,11 +631,19 @@ def run_unit(
             file=sys.stderr,
         )
     else:
+        # A record saved before ``sent`` existed may already have been sent.
+        resend = bool(pending.get("sent", True))
+        if not restart_dead and not resend:
+            state = load_production(desk)
+            state.pending[unit]["sent"] = True
+            save_production(desk, state)
         try:
             response = run.post(path, body, idempotency_key=str(pending["key"]))
         except ApiRefused as exc:
             if restart_dead or not started_nothing(exc):
                 raise
+            if resend:
+                raise CommandStopped(RESEND_REFUSED) from exc
             state = load_production(desk)
             state.pending.pop(unit, None)
             state.attempts[unit] = state.attempts.get(unit, 0) + 1
@@ -733,9 +745,11 @@ RESTARTABLE_JOB_STATUSES = frozenset({"cancelled", "failed"})
 def started_nothing(exc: ApiRefused) -> bool:
     """Whether an error answer to a send means the server started nothing under its key.
 
-    A 4xx is the route refusing before any job or key record exists. Two answers
-    leave the key in doubt and are not counted: a 5xx (the send may have got
-    through), and ``409 idempotency_conflict`` (the key already holds a job, sent
+    A 4xx carrying the drama error code (``{"error": {"code"}}`` or a flat
+    ``{"code"}``) is the route refusing before any job or key record exists.
+    Answers that leave the key in doubt are not counted: a 5xx (the send may have
+    got through), a 4xx without the code (an edge or proxy answered, not the
+    route), and ``409 idempotency_conflict`` (the key already holds a job, sent
     by an earlier try whose answer was lost). No answer at all is an
     ``httpx`` error, never an :class:`ApiRefused`.
 
@@ -750,9 +764,20 @@ def started_nothing(exc: ApiRefused) -> bool:
         True when the key can be dropped and nothing on the server is left behind.
     """
 
-    error = exc.body.get("error") if isinstance(exc.body, Mapping) else None
-    code = error.get("code") if isinstance(error, Mapping) else None
-    return 400 <= exc.status < 500 and code != "idempotency_conflict"
+    body = exc.body if isinstance(exc.body, Mapping) else {}
+    error = body.get("error") if isinstance(body.get("error"), Mapping) else body
+    code = error.get("code")
+    return (
+        400 <= exc.status < 500
+        and isinstance(code, str)
+        and code != "idempotency_conflict"
+    )
+
+
+RESEND_REFUSED = (
+    "The server refused a resend, but the first send may have started a job; nothing more "
+    "was sent. Check `status` before running again."
+)
 
 
 # --- Arc and briefs ------------------------------------------------------------------------------

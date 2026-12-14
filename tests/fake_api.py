@@ -11,6 +11,7 @@ from typing import Any, Callable
 
 from PIL import Image
 
+from creation.harness.http_util import ApiRefused
 from creation.harness.session import PROVIDER_SPEC_SEGMENT
 
 
@@ -20,6 +21,21 @@ def png_bytes(gray: int = 128) -> bytes:
     buf = BytesIO()
     Image.new("RGB", (8, 8), (gray, gray, gray)).save(buf, format="PNG")
     return buf.getvalue()
+
+
+def api_refused(status: int, code: str | None, path: str) -> ApiRefused:
+    """The refusal ``DramaApiRunSession.post`` raises; ``code=None`` is a 4xx with no drama error code (an edge or proxy)."""
+
+    body: Any = (
+        {"error": {"code": code, "message": "the server's own words"}}
+        if code
+        else "<html>403 Forbidden</html>"
+    )
+    return ApiRefused(
+        f"HTTP {status} POST {path}: {code or 'error'}: the server's own words",
+        status=status,
+        body=body,
+    )
 
 
 def spine_fixture(

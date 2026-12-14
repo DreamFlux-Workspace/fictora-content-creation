@@ -13,6 +13,7 @@ from creation import missing_props as mp
 from creation.cli_produce import main as produce_main
 from creation.episode_commands import CommandStopped
 from creation.harness.http_util import ApiRefused
+from creation.prop_commands import StoryChanged
 from creation.ops.floor import init_series_desk
 from creation.ops.folder import next_versioned_path
 from creation.ops.state import load_series
@@ -22,7 +23,7 @@ from creation.production_state import (
     save_production,
 )
 from creation.story_objects import owed_digest
-from fake_api import FakeApi, png_bytes, spine_fixture
+from fake_api import FakeApi, api_refused, png_bytes, spine_fixture
 
 MISSING = "/v1/spines/sp1/story-objects/missing"
 ADD = "/v1/spines/sp1/story-objects/add"
@@ -543,14 +544,6 @@ def test_draw_props_refuses_while_cast_pictures_are_owed_too(
     assert api.posted(ENROL) == []
 
 
-def _api_refused(status: int, code: str) -> ApiRefused:
-    return ApiRefused(
-        f"HTTP {status} POST {ENROL}: {code}: the server's own words",
-        status=status,
-        body={"error": {"code": code, "message": "the server's own words"}},
-    )
-
-
 UNIT = f"props-owed-{owed_digest([pid for pid, _ in OWED])}"
 
 
@@ -568,7 +561,7 @@ def test_a_refused_picture_job_drops_the_yes_and_needs_a_fresh_price(
 ) -> None:
     _owed_story(api)
     draw = api.routes[("POST", ENROL)]
-    api.routes[("POST", ENROL)] = _api_refused(status, code)
+    api.routes[("POST", ENROL)] = api_refused(status, code, ENROL)
     mp.run_draw_props(desk, out=io.StringIO())
 
     with pytest.raises(
@@ -598,10 +591,11 @@ def test_a_refused_picture_job_drops_the_yes_and_needs_a_fresh_price(
     [
         httpx.ConnectError("connection refused"),
         httpx.ReadTimeout("timed out"),
-        _api_refused(500, "internal_error"),
-        _api_refused(409, "idempotency_conflict"),
+        api_refused(500, "internal_error", ENROL),
+        api_refused(409, "idempotency_conflict", ENROL),
+        api_refused(403, None, ENROL),
     ],
-    ids=["connect", "timeout", "5xx", "idempotency_conflict"],
+    ids=["connect", "timeout", "5xx", "idempotency_conflict", "no_drama_code"],
 )
 def test_a_send_with_no_clear_refusal_keeps_the_yes_and_resumes_under_the_same_key(
     desk: Path, api: FakeApi, lost: BaseException
@@ -627,6 +621,79 @@ def test_a_send_with_no_clear_refusal_keeps_the_yes_and_resumes_under_the_same_k
     assert _enrol_keys(api) == [f"{prefix}-{UNIT}-a1"] * 2, "resent under the same key"
     assert count["enrol"] == 1, "one job admitted in all"
     assert len(load_series(desk).spend_log) == 2
+
+
+def test_a_refused_resend_after_a_lost_answer_keeps_the_key_and_sends_nothing_more(
+    desk: Path, api: FakeApi
+) -> None:
+    count = _owed_story(api)
+    draw = api.routes[("POST", ENROL)]
+
+    def lost(*_a: Any) -> dict[str, Any]:
+        raise httpx.ReadTimeout("timed out")
+
+    api.routes[("POST", ENROL)] = lost
+    mp.run_draw_props(desk, out=io.StringIO())
+    with pytest.raises(httpx.ReadTimeout):
+        mp.run_draw_props(desk, confirm_spend=True, out=io.StringIO())
+    api.routes[("POST", ENROL)] = api_refused(409, "pitch_not_approved", ENROL)
+
+    with pytest.raises(
+        CommandStopped,
+        match=r"^The server refused a resend, but the first send may have started a job; "
+        r"nothing more was sent\. Check `status` before running again\.$",
+    ):
+        mp.run_draw_props(desk, out=io.StringIO())
+
+    production = load_production(desk)
+    assert "draw-props-batch" in production.pending
+    assert production.pending[UNIT]["key"].endswith(f"-{UNIT}-a1")
+    assert UNIT not in production.attempts, "no new key"
+    api.routes[("POST", ENROL)] = draw
+    mp.run_draw_props(desk, out=io.StringIO())
+    prefix = load_production(desk).idempotency_prefix
+    assert _enrol_keys(api) == [f"{prefix}-{UNIT}-a1"] * 3
+    assert count["enrol"] == 1
+
+
+def test_a_send_refused_because_the_story_changed_asks_a_fresh_price(
+    desk: Path, api: FakeApi
+) -> None:
+    _owed_story(api)
+    api.routes[("POST", ENROL)] = api_refused(
+        409, "plan_media_spine_version_stale", ENROL
+    )
+    mp.run_draw_props(desk, out=io.StringIO())
+
+    with pytest.raises(StoryChanged):
+        mp.run_draw_props(desk, confirm_spend=True, out=io.StringIO())
+
+    production = load_production(desk)
+    assert "draw-props-batch" not in production.pending
+    assert UNIT not in production.pending
+    assert production.attempts[UNIT] == 1
+    with pytest.raises(CommandStopped, match="no price was shown"):
+        mp.run_draw_props(desk, confirm_spend=True, out=io.StringIO())
+    assert len(api.posted(ENROL)) == 1
+
+
+@pytest.mark.parametrize(
+    ("status", "body", "counted"),
+    [
+        (409, {"error": {"code": "pitch_not_approved"}}, True),
+        (409, {"code": "pitch_not_approved"}, True),
+        (403, "<html>403 Forbidden</html>", False),
+        (403, {"error": {"code": 7}}, False),
+        (409, {"error": {"code": "idempotency_conflict"}}, False),
+        (500, {"error": {"code": "internal_error"}}, False),
+    ],
+)
+def test_only_a_coded_4xx_counts_as_a_send_that_started_nothing(
+    status: int, body: Any, counted: bool
+) -> None:
+    refused = ApiRefused("refused", status=status, body=body)
+
+    assert episode_commands.started_nothing(refused) is counted
 
 
 def test_a_server_count_the_story_does_not_match_refuses_the_yes(
