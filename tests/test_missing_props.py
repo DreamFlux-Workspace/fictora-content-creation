@@ -714,6 +714,60 @@ def test_a_server_count_the_story_does_not_match_refuses_the_yes(
     assert api.posted(ENROL) == []
 
 
+def _suggest(api: FakeApi, *pids: str, proposed: bool = True) -> None:
+    for card in api.spine_doc["props"]:
+        if card["prop_id"] in pids:
+            card["proposed"] = proposed
+
+
+@pytest.mark.parametrize("confirm", [False, True])
+def test_waiting_suggestions_stop_draw_props_plainly_before_any_price_or_send(
+    desk: Path, api: FakeApi, confirm: bool
+) -> None:
+    _owed_story(api)
+    api.routes[("GET", MISSING)]["pictures_owed"] = 3
+    _suggest(api, OWED[1][0])
+    out = io.StringIO()
+
+    with pytest.raises(
+        CommandStopped,
+        match=r"1 suggested object\(s\) are waiting: Ring\. The picture job would draw them too, "
+        r"so keep each with `keep-prop` or remove it with `remove-prop` first, then run draw-props again",
+    ):
+        mp.run_draw_props(desk, confirm_spend=confirm, out=out)
+
+    assert "costs about" not in out.getvalue()
+    assert api.posted(ENROL) == []
+    assert load_production(desk).drawing_estimates == {}
+    assert load_series(desk).spend_log == []
+
+
+def test_waiting_suggestions_stop_a_current_server_count_too(
+    desk: Path, api: FakeApi
+) -> None:
+    _owed_story(api)
+    _suggest(api, *(pid for pid, _ in OWED))
+
+    with pytest.raises(
+        CommandStopped, match=r"2 suggested object\(s\) are waiting: Umbrella, Ring"
+    ):
+        mp.run_draw_props(desk, out=io.StringIO())
+
+    assert api.posted(ENROL) == []
+
+
+def test_a_kept_suggestion_is_counted_like_any_owed_object(
+    desk: Path, api: FakeApi
+) -> None:
+    _owed_story(api)
+    _suggest(api, *(pid for pid, _ in OWED), proposed=False)
+    out = io.StringIO()
+
+    assert mp.run_draw_props(desk, out=out) == []
+
+    assert "2 object picture(s) owed; drawing them costs about $0.30" in out.getvalue()
+
+
 @pytest.mark.parametrize("cap", [float("nan"), float("inf"), -1.0])
 def test_a_bad_cap_is_refused_before_anything_is_sent(
     desk: Path, api: FakeApi, cap: float

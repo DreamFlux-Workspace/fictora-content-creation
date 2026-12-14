@@ -66,6 +66,23 @@ def suggested_objects(spine: Mapping[str, Any]) -> list[tuple[str, str]]:
     ]
 
 
+def waiting_suggestions_text(spine: Mapping[str, Any], *, command: str) -> str | None:
+    """Why a picture job must not run while suggested objects wait for the human's yes, or ``None``.
+
+    The job (``cast/enrol``) keeps and draws suggestions at a price the kit never shows.
+    """
+
+    waiting = suggested_objects(spine)
+    if not waiting:
+        return None
+    names = ", ".join(name for _, name in waiting)
+    return (
+        f"{len(waiting)} suggested object(s) are waiting: {names}. The picture job would draw them too, "
+        f"so keep each with `keep-prop` or remove it with `remove-prop` first, then run {command} again. "
+        "Nothing was sent."
+    )
+
+
 def _latest_pictures(spine: Mapping[str, Any]) -> dict[str, Mapping[str, Any]]:
     latest: dict[str, Mapping[str, Any]] = {}
     for asset in spine.get("media_assets") or []:
@@ -412,4 +429,5 @@ __all__ = [
     "prop_cards",
     "server_objects_owed",
     "suggested_objects",
+    "waiting_suggestions_text",
 ]
