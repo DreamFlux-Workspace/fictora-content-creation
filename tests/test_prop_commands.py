@@ -478,6 +478,32 @@ def test_a_refused_redraw_job_forgets_the_price_and_the_key(
     assert load_series(desk).spend_log == []
 
 
+def test_a_redraw_job_already_sent_resumes_and_books_though_a_suggestion_appeared(
+    desk: Path, api: FakeApi
+) -> None:
+    count = _serve(api)
+    draw = api.routes[("POST", ENROL)]
+
+    def lost_once(m: str, p: str, body: dict[str, Any] | None) -> dict[str, Any]:
+        api.routes[("POST", ENROL)] = draw
+        raise httpx.ReadTimeout("timed out")
+
+    api.routes[("POST", ENROL)] = lost_once
+    with pytest.raises(httpx.ReadTimeout):
+        _redraw(desk)
+    api.spine_doc["props"].append(
+        _sign(prop_id="prop_lamp", name="Paper lamp", proposed=True)
+    )
+
+    path = pc.run_redraw_prop(
+        desk, prop="Wooden Sign", note=NOTE, confirm_spend=True, out=io.StringIO()
+    )
+
+    assert path is not None
+    assert count["enrol"] == 1
+    assert [e.unit for e in load_series(desk).spend_log] == [f"object-redraw:{SIGN_ID}"]
+
+
 @pytest.mark.parametrize(
     "lost",
     [

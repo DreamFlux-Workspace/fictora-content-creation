@@ -65,7 +65,7 @@ from creation.story_objects import (
     owed_pictures,
     picture_state,
     prop_cards,
-    suggested_objects,
+    waiting_suggestions_text,
 )
 
 #: The advice line inside an object redraw's price (founder wording, 14 Oct 2026); never blocks.
@@ -331,35 +331,6 @@ def run_keep_prop(desk: Path, *, prop: str, out: Any = None) -> Mapping[str, Any
 # --- redraw-prop -------------------------------------------------------------------------------
 
 
-def stop_for_waiting_suggestions(spine: Mapping[str, Any], *, command: str) -> None:
-    """Refuse a picture job while the server's suggested objects wait for the human's yes.
-
-    The job (``cast/enrol``) keeps and draws suggestions at a price the kit never shows, so the
-    command stops before any price is recorded or anything is sent.
-
-    Parameters
-    ----------
-    spine
-        The story as read.
-    command
-        The command to run again, named in the stop.
-
-    Raises
-    ------
-    CommandStopped
-        Suggested objects are waiting.
-    """
-
-    waiting = suggested_objects(spine)
-    if waiting:
-        names = ", ".join(name for _, name in waiting)
-        raise CommandStopped(
-            f"{len(waiting)} suggested object(s) are waiting: {names}. The picture job would draw them too, "
-            f"so keep each with `keep-prop` or remove it with `remove-prop` first, then run {command} again. "
-            "Nothing was sent."
-        )
-
-
 def _price_what(
     name: str,
     cast: list[tuple[str, str]],
@@ -468,12 +439,14 @@ def run_redraw_prop(
                 file=out,
             )
             return None
-        stop_for_waiting_suggestions(spine, command="redraw-prop")
+        price_key = f"prop-{prop_id}-{digest}" + ("-fresh" if fresh else "")
+        waiting = waiting_suggestions_text(spine, command="redraw-prop")
+        if waiting and price_key not in load_production(desk).pending:
+            raise CommandStopped(waiting)
         cast_owed, props_owed = owed_pictures(spine)
         if prop_id not in {pid for pid, _ in props_owed}:
             props_owed = [*props_owed, (prop_id, name)]
         count, usd, what = _price_what(name, cast_owed, props_owed, prop_id)
-        price_key = f"prop-{prop_id}-{digest}" + ("-fresh" if fresh else "")
         shown = load_production(desk).drawing_estimates.get(price_key)
         if not confirm_spend or shown is None or abs(shown - usd) > 0.001:
             asked = load_production(desk)
@@ -850,7 +823,6 @@ __all__ = [
     "STORY_CHANGED_MESSAGE",
     "StoryChanged",
     "draw_owed_pictures",
-    "stop_for_waiting_suggestions",
     "redraw_price_message",
     "find_prop",
     "local_pictures",
