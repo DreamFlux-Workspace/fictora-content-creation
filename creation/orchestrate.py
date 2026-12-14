@@ -157,7 +157,6 @@ from creation.spine_view import (
     spoken_lines,
 )
 from creation.harness_rules import (
-    adult_face_lines,
     film_stop_message,
     hands_on_sound_lines,
     hook_mouth_stop,
@@ -605,7 +604,6 @@ def script_gate_text(desk: Path, spine: dict[str, Any], *, episode: int) -> str:
         text += "\n" + camera
     notes = [
         *staging_contradiction_lines(spine, episode=episode),
-        *adult_face_lines(spine),
         *hands_on_sound_lines(spine, episode=episode),
     ]
     if notes:
@@ -2017,10 +2015,9 @@ def run_step(
             # brought in: only their pictures are new (the approved ones are
             # reused), and the enrol carries the episode's own tag.
             spine_now = run.spine(state.spine_id)
-            # A young creature's proportions and sparkle on adults are the
-            # server's own swaps now (fictora-drama #969, decisions C12).
+            # A young creature's proportions, sparkle on adults and an adult's face at their stated age
+            # are the server's own swaps now (fictora-drama #969, decisions C12; cast_drawing_anchors).
             for line in [
-                *adult_face_lines(spine_now),
                 *one_sided_side_lines(spine_now),
             ]:
                 _note(ep_dir, line)
