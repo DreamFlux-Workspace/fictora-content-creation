@@ -24,6 +24,7 @@ the no (free).
 from __future__ import annotations
 
 import hashlib
+import math
 import re
 from typing import Any, Collection, Literal, Mapping
 
@@ -298,6 +299,61 @@ def owed_pictures(
     return cast_owing_plates(spine), objects_to_draw(spine, episode=episode)
 
 
+def finite_usd(value: Any) -> float | None:
+    """A server price as dollars: a finite number of 0 or more, else ``None`` (never a bool or text)."""
+
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if not math.isfinite(value) or value < 0:
+        return None
+    return float(value)
+
+
+class ObjectPriceUnreadable(RuntimeError):
+    """The server's object price could not be read (not an older server): nothing may be priced or sent."""
+
+
+def server_objects_owed(run: Any, spine_id: str) -> tuple[int, float] | None:
+    """The server's count and price of every object picture its picture job draws, story-wide.
+
+    Reads ``GET /v1/spines/{id}/story-objects/missing`` (``pictures_owed``, ``draw_cost_usd``), the
+    same answer ``draw-props`` prices from. The kit never prices objects itself.
+
+    Parameters
+    ----------
+    run
+        Session with ``get_optional``.
+    spine_id
+        The story.
+
+    Returns
+    -------
+    tuple[int, float] | None
+        ``(pictures_owed, draw_cost_usd)``; ``None`` for an older server (route absent, 404 or 405,
+        or a 200 without a usable count and price).
+
+    Raises
+    ------
+    ObjectPriceUnreadable
+        Any other status (a 5xx, 401, 403): the server may be pricing higher than the kit knows.
+    """
+
+    status, report = run.get_optional(f"/v1/spines/{spine_id}/story-objects/missing")
+    if status in (404, 405):
+        return None
+    if status != 200:
+        raise ObjectPriceUnreadable(
+            f"Could not read the server's object price (HTTP {status}); nothing was sent. Run again."
+        )
+    if not isinstance(report, Mapping):
+        return None
+    owed = report.get("pictures_owed")
+    usd = finite_usd(report.get("draw_cost_usd"))
+    if isinstance(owed, bool) or not isinstance(owed, int) or owed < 0 or usd is None:
+        return None
+    return owed, usd
+
+
 def owed_digest(ids: Collection[str], *, attempt: int = 0) -> str:
     """A short hash naming one set of owed pictures (and the run's attempt), for an enrol key."""
 
@@ -358,17 +414,20 @@ def new_objects_notice(
 __all__ = [
     "ANY_EPISODE",
     "cast_owing_plates",
+    "finite_usd",
     "is_suggested",
     "new_objects",
     "new_objects_notice",
     "object_picture_urls",
+    "object_slug",
+    "ObjectPriceUnreadable",
     "objects_owing_approval",
     "objects_to_draw",
-    "object_slug",
     "owed_digest",
     "owed_pictures",
     "picture_state",
     "prop_cards",
+    "server_objects_owed",
     "suggested_objects",
     "waiting_suggestions_text",
 ]

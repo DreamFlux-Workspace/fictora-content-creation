@@ -231,6 +231,11 @@ class FakeApi:
         ):
             # A job status the test did not set (run_unit reads a saved job's status first).
             return 404, {"error": {"code": "not_found"}}
+        if path.endswith("/story-objects/missing") and (
+            ("GET", path) not in self.routes
+        ):
+            # A deploy whose object count the test did not set: read as an older server (kit's own count).
+            return 404, {"detail": "Not Found"}
         if path.endswith("/music-feeling") and ("GET", path) not in self.routes:
             # A deploy whose music-feeling route the test did not set: read as an older server (no question).
             return 404, {"detail": "Not Found"}
