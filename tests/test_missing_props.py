@@ -111,10 +111,33 @@ def test_add_sends_the_named_objects_under_a_key_and_prints_each_outcome(
     assert "new navy umbrella (prop_new_navy_umbrella): already on the story" in said
     assert "closet: not in the brief's missing list" in said
     assert (
-        "1 new object picture(s) owed; 5 owed in the story now (an object picture is about $0.30)"
+        "1 new object picture(s) owed; 5 owed in the story now (drawing them costs about $0.30 in all)"
         in said
     )
     assert "Nothing was drawn or paid" in said
+
+
+def test_the_add_says_how_many_sheets_the_total_covers(
+    desk: Path, api: FakeApi
+) -> None:
+    api.routes[("POST", ADD)] = (
+        200,
+        {
+            "results": [],
+            "added_pictures_owed": 10,
+            "pictures_owed": 10,
+            "sheets": 1,
+            "draw_cost_usd": 0.3,
+        },
+    )
+    out = io.StringIO()
+
+    mp.run_add_props(desk, [UMBRELLA], out=out)
+
+    assert (
+        "10 owed in the story now (drawing them costs about $0.30 in all; "
+        "1 sheet(s) draw several of them as one picture)"
+    ) in out.getvalue()
 
 
 def test_the_same_names_send_the_same_key(desk: Path, api: FakeApi) -> None:
