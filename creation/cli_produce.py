@@ -481,7 +481,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     ap = sub.add_parser(
         "approve",
-        help="Human yes on the pitch, look, plates, script, or board (the desk's current episode). "
+        help="Human yes on the pitch, look, plates, script, or board (the desk's current episode; "
+        "`--episode N` for an earlier episode's board). "
         "The episode-is-final yes is `fictora-ops approve --gate post`.",
     )
     ap.add_argument("--desk", type=Path, required=True)
@@ -495,8 +496,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--episode",
         type=int,
         default=None,
-        help="Pitch only: the episode whose card the human said yes to "
-        "(default: the desk's current episode). Sent to the server, free.",
+        help="Pitch or board: the episode whose card or boards the human said yes to "
+        "(default: the desk's current episode). Board: an earlier episode's redrawn boards on a desk "
+        "written ahead; $0, the phase is kept. Sent to the server, free.",
     )
     ap.add_argument(
         "--path",
@@ -845,9 +847,9 @@ def _run_command(args: argparse.Namespace) -> int:
         if (
             args.command == "approve"
             and args.episode is not None
-            and args.gate != "pitch"
+            and args.gate not in ("pitch", "board")
         ):
-            raise ValueError("--episode is for --gate pitch only")
+            raise ValueError("--episode is for --gate pitch or --gate board")
         if args.command == "approve" and args.gate == "pitch":
             from creation.pitch_card import PitchError, run_approve_pitch
 
@@ -877,6 +879,7 @@ def _run_command(args: argparse.Namespace) -> int:
                 path=args.path,
                 accept_dim=True if args.accept_dim else None,
                 again=args.again,
+                episode=args.episode,
             )
             print(result.message)
             return 0
