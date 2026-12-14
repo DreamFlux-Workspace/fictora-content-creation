@@ -340,6 +340,10 @@ class CommandStopped(RuntimeError):
     """A command stopped and says why; the CLI prints it and exits 2."""
 
 
+class JobEnded(CommandStopped):
+    """A saved job had ended failed or cancelled; it was dropped and nothing more was sent."""
+
+
 class EditRefused(CommandStopped):
     """An ``edit`` / ``line`` change the server did not take, after its changes were printed.
 
@@ -551,6 +555,7 @@ def run_unit(
     body: dict[str, Any],
     video_route: bool,
     deadline_seconds: float,
+    restart_dead: bool = True,
 ) -> dict[str, Any]:
     """POST one resumable job with a recorded key, poll it to terminal, and fail with the server's reason.
 
@@ -570,6 +575,9 @@ def run_unit(
         Poll ``/v1/video-generations/{id}`` (images, takes) instead of ``/v1/jobs/{id}`` (writing).
     deadline_seconds
         Poll cap; the job keeps running on the server after it.
+    restart_dead
+        A saved job that ended failed or cancelled is sent again under a new key; when False it
+        is dropped and :class:`JobEnded` is raised, so a spend's yes never covers a second send.
 
     Returns
     -------
@@ -578,11 +586,21 @@ def run_unit(
 
     Raises
     ------
+    JobEnded
+        ``restart_dead`` is False and the saved job had ended.
     CommandStopped
         When the job ends failed or cancelled (the message names the server's code and rule).
     """
 
-    restart_dead_saved_job(desk, run, unit=unit, video_route=video_route)
+    saved = (load_production(desk).pending.get(unit) or {}).get("job_id")
+    ended = restart_dead_saved_job(
+        desk, run, unit=unit, video_route=video_route, announce=restart_dead
+    )
+    if ended and not restart_dead:
+        raise JobEnded(
+            f"The job from the earlier yes ({saved}) ended {ended}; nothing more was sent. "
+            "Run the command again for a fresh price."
+        )
     state = load_production(desk)
     pending = state.pending.get(unit)
     if pending is None:
@@ -628,7 +646,12 @@ def run_unit(
 
 
 def restart_dead_saved_job(
-    desk: Path, run: DramaApiRunSession, *, unit: str, video_route: bool
+    desk: Path,
+    run: DramaApiRunSession,
+    *,
+    unit: str,
+    video_route: bool,
+    announce: bool = True,
 ) -> str | None:
     """Clear a saved job that ended cancelled or failed, so the next send uses a fresh key.
 
@@ -648,6 +671,8 @@ def restart_dead_saved_job(
         Unit name (``boards-ep01-t2-redraw``).
     video_route
         Read ``/v1/video-generations/{id}`` instead of ``/v1/jobs/{id}``.
+    announce
+        Print that a fresh job starts under a new key.
 
     Returns
     -------
@@ -669,6 +694,8 @@ def restart_dead_saved_job(
     state.pending.pop(unit, None)
     state.attempts[unit] = state.attempts.get(unit, 0) + 1
     save_production(desk, state)
+    if not announce:
+        return str(status)
     print(
         f"[{unit}] Job {job_id} from the last run ended {status}; it is not picked up again. "
         f"Starting a fresh job under a new key (attempt {state.attempts[unit] + 1}).",
@@ -8125,6 +8152,7 @@ EPISODE_COMMANDS = frozenset(
         "props",
         "keep-prop",
         "redraw-prop",
+        "draw-props",
         "remove-prop",
         "check-lines",
         "film",
@@ -9011,6 +9039,36 @@ def add_episode_parsers(
         metavar="NAME",
         help="Add these objects (exact names from --missing) to the story. Free; draws nothing.",
     )
+    props_extra.add_argument(
+        "--backdate",
+        nargs="+",
+        metavar="NAME",
+        help="Move these late object records (names from --missing) back to the first episode whose boards "
+        "show them. Free; draws nothing.",
+    )
+    props_draw = sub.add_parser(
+        "draw-props",
+        help=(
+            "Draw every object picture the story owes, in one picture job, whatever episode the desk is on. "
+            "The first run prints the server's price and sends nothing; --confirm-spend after the human's yes "
+            "draws. The step is unchanged."
+        ),
+    )
+    props_draw.add_argument("--desk", type=Path, required=True)
+    props_draw.add_argument(
+        "--confirm-spend",
+        action="store_true",
+        help="The human said yes to the price the first run printed (always needed to draw).",
+    )
+    from creation.missing_props import DRAW_PROPS_MAX_USD
+
+    props_draw.add_argument(
+        "--max-usd",
+        type=float,
+        default=DRAW_PROPS_MAX_USD,
+        help=f"The most the batch may cost (default ${DRAW_PROPS_MAX_USD:.2f}); a higher server price is "
+        "refused. Raise it only when the human said yes to that price.",
+    )
     prop_redraw = sub.add_parser(
         "redraw-prop",
         help=(
@@ -9443,16 +9501,25 @@ def dispatch_episode(args: argparse.Namespace) -> int:
 
             emotion_commands.run_emotion_cli(args)
             return 0
-        if args.command in ("props", "keep-prop", "redraw-prop", "remove-prop"):
-            from creation import prop_commands
+        if args.command in (
+            "props",
+            "keep-prop",
+            "redraw-prop",
+            "remove-prop",
+            "draw-props",
+        ):
+            from creation import missing_props, prop_commands
 
-            if args.command == "props" and (args.missing or args.add):
-                from creation import missing_props
-
-                if args.missing:
-                    missing_props.run_missing_props(args.desk)
-                else:
-                    missing_props.run_add_props(args.desk, args.add)
+            if args.command == "draw-props":
+                missing_props.run_draw_props(
+                    args.desk, confirm_spend=args.confirm_spend, max_usd=args.max_usd
+                )
+            elif args.command == "props" and args.missing:
+                missing_props.run_missing_props(args.desk)
+            elif args.command == "props" and args.add:
+                missing_props.run_add_props(args.desk, args.add)
+            elif args.command == "props" and args.backdate:
+                missing_props.run_backdate_props(args.desk, args.backdate)
             elif args.command == "props":
                 prop_commands.run_props(args.desk)
             elif args.command == "keep-prop":

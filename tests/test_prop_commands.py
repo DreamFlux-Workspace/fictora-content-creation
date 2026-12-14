@@ -363,6 +363,103 @@ def test_a_job_handed_back_without_a_new_picture_stops_and_books_nothing(
     assert load_series(desk).spend_log == []
 
 
+def test_a_story_changed_mid_redraw_sends_nothing_more_and_asks_a_fresh_price(
+    desk: Path, api: FakeApi
+) -> None:
+    _serve(api)
+
+    def stale(_m: str, _p: str, _body: dict[str, Any] | None) -> dict[str, Any]:
+        api.jobs["job_stale"] = {
+            "job_id": "job_stale",
+            "status": "failed",
+            "error": {
+                "code": "plan_media_spine_version_stale",
+                "message": "the spine changed",
+            },
+        }
+        return {"job_id": "job_stale"}
+
+    api.routes[("POST", ENROL)] = stale
+
+    with pytest.raises(
+        CommandStopped, match="The story changed after the price was shown"
+    ):
+        _redraw(desk)
+
+    assert len(api.posted(ENROL)) == 1, "no second send under the old price"
+    with pytest.raises(CommandStopped, match="no price was shown"):
+        pc.run_redraw_prop(
+            desk, prop="Wooden Sign", note=NOTE, confirm_spend=True, out=io.StringIO()
+        )
+    assert len(api.posted(ENROL)) == 1
+    assert load_series(desk).spend_log == []
+
+
+def test_a_failed_redraw_job_forgets_the_price_so_the_old_yes_never_resends(
+    desk: Path, api: FakeApi
+) -> None:
+    _serve(api)
+
+    def failed(_m: str, _p: str, _body: dict[str, Any] | None) -> dict[str, Any]:
+        api.jobs["job_failed"] = {
+            "job_id": "job_failed",
+            "status": "failed",
+            "error": {
+                "code": "provider_failed",
+                "message": "the picture service failed",
+            },
+        }
+        return {"job_id": "job_failed"}
+
+    api.routes[("POST", ENROL)] = failed
+
+    with pytest.raises(CommandStopped, match="provider_failed|picture service failed"):
+        _redraw(desk)
+
+    with pytest.raises(CommandStopped, match="no price was shown"):
+        pc.run_redraw_prop(
+            desk, prop="Wooden Sign", note=NOTE, confirm_spend=True, out=io.StringIO()
+        )
+    assert len(api.posted(ENROL)) == 1
+    assert load_series(desk).spend_log == []
+
+
+@pytest.mark.parametrize("ended", ["failed", "cancelled"])
+def test_a_saved_redraw_job_that_ended_is_never_restarted_under_the_old_yes(
+    desk: Path, api: FakeApi, monkeypatch: pytest.MonkeyPatch, ended: str
+) -> None:
+    _serve(api, draws=False)
+    pc.run_redraw_prop(desk, prop="Wooden Sign", note=NOTE, out=io.StringIO())
+    poll = api.poll_job
+
+    def watch_cut_off(*_a: Any, **_kw: Any) -> dict[str, Any]:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(api, "poll_job", watch_cut_off)
+    with pytest.raises(KeyboardInterrupt):
+        pc.run_redraw_prop(
+            desk, prop="Wooden Sign", note=NOTE, confirm_spend=True, out=io.StringIO()
+        )
+    monkeypatch.setattr(api, "poll_job", poll)
+    api.routes[("GET", "/v1/video-generations/job_enrol_1")] = {
+        "job_id": "job_enrol_1",
+        "status": ended,
+    }
+
+    with pytest.raises(CommandStopped, match=f"ended {ended}; nothing more was sent"):
+        pc.run_redraw_prop(
+            desk, prop="Wooden Sign", note=NOTE, confirm_spend=True, out=io.StringIO()
+        )
+
+    assert len(api.posted(ENROL)) == 1, "never sent again under the old yes"
+    with pytest.raises(CommandStopped, match="no price was shown"):
+        pc.run_redraw_prop(
+            desk, prop="Wooden Sign", note=NOTE, confirm_spend=True, out=io.StringIO()
+        )
+    assert len(api.posted(ENROL)) == 1
+    assert load_series(desk).spend_log == []
+
+
 def test_one_picture_still_waits_for_the_yes_and_spends_nothing(
     desk: Path, api: FakeApi, capsys: pytest.CaptureFixture[str]
 ) -> None:
