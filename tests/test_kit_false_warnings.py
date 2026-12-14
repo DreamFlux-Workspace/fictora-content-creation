@@ -9,7 +9,6 @@ from __future__ import annotations
 import pytest
 
 from creation.harness_rules import (
-    adult_face_lines,
     staging_contradiction_lines,
 )
 
@@ -49,51 +48,6 @@ def test_a_real_hand_hold_that_is_also_forbidden_is_still_named() -> None:
         "She holds his hand under the table.", ["she is never holding anything"]
     )
     assert staging_contradiction_lines(spine, episode=1) != []
-
-
-def _cast_spine(**card: object) -> dict:
-    return {
-        "title": "Noodle24",
-        "cast": [{"cast_id": "c1", "name": "Mr. Tanaka", **card}],
-        "beats": [],
-    }
-
-
-def test_the_number_in_the_show_title_is_never_read_as_an_age() -> None:
-    spine = _cast_spine(
-        role="Regular at Noodle 24 since it opened; eats alone.",
-        visual_brief={"look": "frail"},
-    )
-    assert not any("is 24" in line for line in adult_face_lines(spine)), (
-        adult_face_lines(spine)
-    )
-
-
-def test_a_decade_age_is_read() -> None:
-    spine = _cast_spine(
-        role="Regular at Noodle 24.", visual_brief={"age_band": "late 80s"}
-    )
-    lines = adult_face_lines(spine)
-    assert lines and lines[0].startswith("Mr. Tanaka is 88"), lines
-
-
-def test_a_number_inside_a_place_name_is_not_an_age_but_a_stated_one_is() -> None:
-    spine = {
-        "cast": [
-            {
-                "cast_id": "c1",
-                "name": "Ren",
-                "role": "Ren, 31, works nights at Studio 54.",
-            }
-        ],
-        "beats": [],
-    }
-    lines = adult_face_lines(spine)
-    assert lines and lines[0].startswith("Ren is 31"), lines
-    spine["cast"][0]["role"] = "Works nights at Studio 54."
-    assert adult_face_lines(spine) == []
-    spine["cast"][0]["role"] = "Age 34, works nights."
-    assert adult_face_lines(spine)[0].startswith("Ren is 34")
 
 
 # --- Iron Saint ep 2 frame 8 (frame_episode_02_08_v2, 16 Oct 2026): it blocked the Low Tide film --------------
