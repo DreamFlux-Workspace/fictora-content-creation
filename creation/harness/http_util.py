@@ -574,6 +574,12 @@ class ApiRefused(SystemExit):
         self.status = status
         self.body = body
 
+    @property
+    def message(self) -> str:
+        """The stop text (``SystemExit.code`` holds this text, not an exit status)."""
+
+        return str(self.code)
+
 
 class JobFailed(SystemExit):
     """A job that ended failed or cancelled, with its terminal body kept (``job``).
