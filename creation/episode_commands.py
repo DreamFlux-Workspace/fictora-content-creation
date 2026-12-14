@@ -153,6 +153,7 @@ from creation.patch_refusal import (
     server_named_rules,
 )
 from creation.picture_checks import picture_check_lines, plate_picture_check_lines
+from creation.picture_refresh import record_source, refresh_changed_pictures
 from creation.post.take_facts import (
     cast_names_from,
     save_take_facts,
@@ -5705,6 +5706,7 @@ def run_spine_refresh(desk: Path, *, out: Any = None) -> Path:
     finally:
         run.client.close()
     path = save_spine_snapshot(desk, state.episode_ordinal, spine)
+    refresh_changed_pictures(desk, spine, out=out)
     after = spine.get("spine_version")
     moved = "unchanged" if before == after else f"{before or 'none'} -> {after}"
     print(
@@ -7125,6 +7127,7 @@ def run_redraw_plate_with_note(
             path = _orchestrate.download_to_versioned(
                 fetch, url, folder, f"plate-ep{ep:02d}-{index}"
             )
+            record_source(desk, path, url, owner=cast_id)
         finally:
             fetch.close()
     finally:

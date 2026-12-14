@@ -47,7 +47,7 @@ from creation.new_cast import (
 )
 from creation.desk_media_urls import (
     board_urls_for_episode,
-    cast_plate_urls,
+    cast_plate_pairs,
     drawn_cast_rows,
 )
 from creation.film_spend import cost_lines, read_kit_spend
@@ -69,6 +69,7 @@ from creation.left_out import left_out_lines
 from creation.look_gate import look_gate_refusal
 from creation.narrator_cast import NarratorQuestionOpen, settle_narrators
 from creation.media_fetch import download_to_versioned
+from creation.picture_refresh import record_source, refresh_changed_pictures
 from creation.note_outfit import description_notices
 from creation.ops.floor import (
     approve_board,
@@ -1631,17 +1632,20 @@ def save_new_object_pictures(
             desk.glob(f"ep[0-9][0-9]/plates/{glob.escape(stem)}-ep[0-9][0-9]-v*")
         )
     ]
-    if not new:
-        return []
     plates = _episode_dir(desk, episode) / "plates"
+    refresh_changed_pictures(desk, spine)
     saved: list[Path] = []
+    if not new:
+        return saved
     with httpx.Client(timeout=120.0) as fetch:
         for stem, url in new:
             try:
                 plates.mkdir(parents=True, exist_ok=True)
-                saved.append(
-                    download_to_versioned(fetch, url, plates, f"{stem}-ep{episode:02d}")
+                path = download_to_versioned(
+                    fetch, url, plates, f"{stem}-ep{episode:02d}"
                 )
+                record_source(desk, path, url)
+                saved.append(path)
             except (httpx.HTTPError, OSError) as exc:
                 _note(
                     _episode_dir(desk, episode),
@@ -2157,12 +2161,13 @@ def run_step(
             object_paths: list[str] = []
             fetch = httpx.Client(timeout=120.0)
             try:
-                for index, url in enumerate(
-                    cast_plate_urls(spine, api_dir, only=owing), start=1
+                for index, (cast_id, url) in enumerate(
+                    cast_plate_pairs(spine, api_dir, only=owing), start=1
                 ):
                     path = download_to_versioned(
                         fetch, url, ep_dir / "plates", f"plate-ep{ep:02d}-{index}"
                     )
+                    record_source(desk, path, url, owner=cast_id)
                     paths.append(str(path))
                 # Each story object's picture waiting for the yes, beside the plates.
                 for stem, url in object_picture_urls(
@@ -2175,6 +2180,7 @@ def run_step(
                     path = download_to_versioned(
                         fetch, url, ep_dir / "plates", f"{stem}-ep{ep:02d}"
                     )
+                    record_source(desk, path, url)
                     object_paths.append(str(path))
             finally:
                 fetch.close()

@@ -70,9 +70,9 @@ def drawn_cast_rows(spine: dict[str, Any]) -> list[dict[str, Any]]:
     ]
 
 
-def cast_plate_urls(
+def cast_plate_pairs(
     spine: dict[str, Any], api_dir: Path, *, only: Collection[str] | None = None
-) -> list[str]:
+) -> list[tuple[str | None, str]]:
     """Return ordered cast still URLs for plate download.
 
     Parameters
@@ -87,13 +87,15 @@ def cast_plate_urls(
 
     Returns
     -------
-    list[str]
-        One URL per drawn cast member (voice-only cast is skipped, so a
-        leftover plate for them never reaches ``plates/``), spine-first then
-        terminal fallback.
+    list[tuple[str | None, str]]
+        ``(cast id, URL)`` per drawn cast member (voice-only cast is skipped,
+        so a leftover plate for them never reaches ``plates/``), spine-first
+        then terminal fallback (no cast id there). When the spine holds more
+        than one current picture for a character, the last one is the
+        server's current one.
     """
 
-    urls: list[str] = []
+    urls: list[tuple[str | None, str]] = []
     cast_rows = [
         row
         for row in drawn_cast_rows(spine)
@@ -102,16 +104,20 @@ def cast_plate_urls(
     assets = [row for row in (spine.get("media_assets") or []) if isinstance(row, dict)]
     by_cast: dict[str, str] = {}
     for asset in assets:
-        if asset.get("relation_type") != "cast_card" or asset.get("stale"):
+        if (
+            asset.get("relation_type") != "cast_card"
+            or asset.get("kind", "still") != "still"
+            or asset.get("stale")
+        ):
             continue
         url = asset.get("url")
         relation_id = asset.get("relation_id")
-        if url and isinstance(relation_id, str) and relation_id not in by_cast:
+        if url and isinstance(relation_id, str):
             by_cast[relation_id] = str(url)
     for row in cast_rows:
         cast_id = str(row["cast_id"])
         if cast_id in by_cast:
-            urls.append(by_cast[cast_id])
+            urls.append((cast_id, by_cast[cast_id]))
             continue
         for key in (
             "portrait_url",
@@ -122,7 +128,7 @@ def cast_plate_urls(
         ):
             value = row.get(key)
             if value:
-                urls.append(str(value))
+                urls.append((cast_id, str(value)))
                 break
     if urls or only is not None:
         return urls
@@ -131,7 +137,7 @@ def cast_plate_urls(
         return []
     for row in output.get("characters") or []:
         if isinstance(row, dict) and row.get("image_url"):
-            urls.append(str(row["image_url"]))
+            urls.append((None, str(row["image_url"])))
     return urls
 
 
