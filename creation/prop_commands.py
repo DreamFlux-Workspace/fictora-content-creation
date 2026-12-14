@@ -66,6 +66,7 @@ from creation.story_objects import (
     owed_pictures,
     picture_state,
     prop_cards,
+    waiting_suggestions_text,
 )
 
 #: The advice line inside an object redraw's price (founder wording, 14 Oct 2026); never blocks.
@@ -484,11 +485,14 @@ def run_redraw_prop(
                     file=out,
                 )
             return None
+        price_key = f"prop-{prop_id}-{digest}" + ("-fresh" if fresh else "")
+        waiting = waiting_suggestions_text(spine, command="redraw-prop")
+        if waiting and price_key not in load_production(desk).pending:
+            raise CommandStopped(waiting)
         cast_owed, props_owed = owed_pictures(spine)
         if prop_id not in {pid for pid, _ in props_owed}:
             props_owed = [*props_owed, (prop_id, name)]
         count, usd, what = _price_what(name, cast_owed, props_owed, prop_id)
-        price_key = f"prop-{prop_id}-{digest}" + ("-fresh" if fresh else "")
         shown = load_production(desk).drawing_estimates.get(price_key)
         if not confirm_spend or shown is None or abs(shown - usd) > 0.001:
             asked = load_production(desk)
