@@ -490,14 +490,19 @@ def run_redraw_prop(
                 f"[object] {name} already carries this note; not added again.",
                 file=sys.stderr,
             )
-        spine, drawn_props, drawn_cast = draw_owed_pictures(
-            desk,
-            run,
-            spine,
-            unit=price_key,
-            what=f"{name}'s picture",
-            terminal_name=f"prop-redraw-{prop_id}-terminal",
-        )
+        try:
+            spine, drawn_props, drawn_cast = draw_owed_pictures(
+                desk,
+                run,
+                spine,
+                unit=price_key,
+                terminal_name=f"prop-redraw-{prop_id}-terminal",
+            )
+        except StoryChanged:
+            asked = load_production(desk)
+            asked.drawing_estimates.pop(price_key, None)
+            save_production(desk, asked)
+            raise
         if picture_state(spine, prop_id) not in ("drawn", "approved"):
             raise CommandStopped(
                 f"the picture job finished but {name} has no new picture on the story "
@@ -553,19 +558,28 @@ def run_redraw_prop(
     return path
 
 
+class StoryChanged(CommandStopped):
+    """The story changed after the price was shown; the picture job was refused and nothing more is sent."""
+
+
+STORY_CHANGED_MESSAGE = (
+    "The story changed after the price was shown; nothing more was sent. "
+    "Run the command again for a fresh price."
+)
+
+
 def draw_owed_pictures(
     desk: Path,
     run: Any,
     spine: Mapping[str, Any],
     *,
     unit: str,
-    what: str,
     terminal_name: str,
 ) -> tuple[dict[str, Any], list[tuple[str, str]], list[tuple[str, str]]]:
     """Run one picture job (``cast/enrol``) under ``unit``; the server draws only what the story owes.
 
-    A run cut off mid-job picks up the same job. A story that changed mid-draw
-    is read again and drawn once more.
+    A run cut off mid-job picks up the same job. A story that changed after the
+    price was shown is never drawn again under that price.
 
     Parameters
     ----------
@@ -577,8 +591,6 @@ def draw_owed_pictures(
         The story as read before the job.
     unit
         The job's unit name; its own per command so it never collides with the plates step.
-    what
-        What is being drawn, for the retry line.
     terminal_name
         Name of the desk JSON the finished job is saved under.
 
@@ -590,41 +602,34 @@ def draw_owed_pictures(
 
     Raises
     ------
+    StoryChanged
+        The server refused the job because the story changed.
     CommandStopped
-        The job failed, or the story changed twice while it was drawn.
+        The job failed.
     """
 
     state = load_production(desk)
     before_cast, before_props = owed_pictures(spine)
-    terminal: dict[str, Any] = {}
-    for attempt in (1, 2):
-        enrol = reuse_generation_body(
-            prompt=scene_prompt(spine, state.prompt),
-            spine=spine,
-            preset_id=state.preset_id,
-            preset_version=state.preset_version,
+    enrol = reuse_generation_body(
+        prompt=scene_prompt(spine, state.prompt),
+        spine=spine,
+        preset_id=state.preset_id,
+        preset_version=state.preset_version,
+    )
+    try:
+        terminal = run_unit(
+            desk,
+            run,
+            unit=unit,
+            path=f"/v1/spines/{state.spine_id}/cast/enrol",
+            body=enrol,
+            video_route=True,
+            deadline_seconds=PICTURE_DEADLINE_SECONDS,
         )
-        try:
-            terminal = run_unit(
-                desk,
-                run,
-                unit=unit,
-                path=f"/v1/spines/{state.spine_id}/cast/enrol",
-                body=enrol,
-                video_route=True,
-                deadline_seconds=PICTURE_DEADLINE_SECONDS,
-            )
-        except CommandStopped as exc:
-            if attempt == 2 or STALE_DRAW_CODE not in str(exc):
-                raise
-            print(
-                f"[object] the story changed while {what} was being drawn ({STALE_DRAW_CODE}); "
-                "reading it again and drawing once more (no note is sent again).",
-                file=sys.stderr,
-            )
-            spine = run.spine(state.spine_id or "")
-            continue
-        break
+    except CommandStopped as exc:
+        if STALE_DRAW_CODE in str(exc):
+            raise StoryChanged(STORY_CHANGED_MESSAGE) from exc
+        raise
     _save_desk_json(desk, terminal_name, terminal)
     after = run.spine(state.spine_id or "")
     save_spine_snapshot(desk, state.episode_ordinal, after)
@@ -806,6 +811,8 @@ def run_remove_prop(desk: Path, *, prop: str, out: Any = None) -> list[Path]:
 
 __all__ = [
     "REDRAW_COST_ADVICE",
+    "STORY_CHANGED_MESSAGE",
+    "StoryChanged",
     "draw_owed_pictures",
     "redraw_price_message",
     "find_prop",

@@ -795,3 +795,56 @@ def test_an_unreadable_batch_is_dropped_with_a_plain_message(
 
     assert "could not be read, so it was dropped" in out.getvalue()
     assert "draw-props-batch" not in load_production(desk).pending
+
+
+STALE_JOB = {
+    "job_id": "job_stale",
+    "status": "failed",
+    "error": {"code": "plan_media_spine_version_stale", "message": "the spine changed"},
+}
+
+
+def test_a_story_changed_mid_draw_sends_nothing_more_and_asks_a_fresh_price(
+    desk: Path, api: FakeApi
+) -> None:
+    _owed_story(api)
+
+    def stale(*_a: Any) -> dict[str, Any]:
+        api.jobs["job_stale"] = STALE_JOB
+        return {"job_id": "job_stale"}
+
+    api.routes[("POST", ENROL)] = stale
+    mp.run_draw_props(desk, out=io.StringIO())
+
+    with pytest.raises(
+        CommandStopped, match="The story changed after the price was shown"
+    ):
+        mp.run_draw_props(desk, confirm_spend=True, out=io.StringIO())
+
+    assert len(api.posted(ENROL)) == 1, "no second send under the old price"
+    assert "draw-props-batch" not in load_production(desk).pending
+    with pytest.raises(CommandStopped, match="no price was shown"):
+        mp.run_draw_props(desk, confirm_spend=True, out=io.StringIO())
+    assert len(api.posted(ENROL)) == 1
+    assert load_series(desk).spend_log == []
+
+
+@pytest.mark.parametrize("ended", ["failed", "cancelled"])
+def test_a_saved_job_that_ended_is_never_sent_again_under_the_old_yes(
+    desk: Path, api: FakeApi, monkeypatch: pytest.MonkeyPatch, ended: str
+) -> None:
+    _owed_story(api)
+    _cut_off_while_watching(desk, api, monkeypatch)
+    api.routes[("GET", "/v1/video-generations/job_props_1")] = {
+        "job_id": "job_props_1",
+        "status": ended,
+    }
+
+    with pytest.raises(CommandStopped, match=f"ended {ended}; nothing more was sent"):
+        mp.run_draw_props(desk, confirm_spend=True, out=io.StringIO())
+
+    assert len(api.posted(ENROL)) == 1
+    production = load_production(desk)
+    assert "draw-props-batch" not in production.pending
+    assert not any(unit.startswith("props-owed-") for unit in production.pending)
+    assert load_series(desk).spend_log == []

@@ -363,6 +363,38 @@ def test_a_job_handed_back_without_a_new_picture_stops_and_books_nothing(
     assert load_series(desk).spend_log == []
 
 
+def test_a_story_changed_mid_redraw_sends_nothing_more_and_asks_a_fresh_price(
+    desk: Path, api: FakeApi
+) -> None:
+    _serve(api)
+
+    def stale(_m: str, _p: str, _body: dict[str, Any] | None) -> dict[str, Any]:
+        api.jobs["job_stale"] = {
+            "job_id": "job_stale",
+            "status": "failed",
+            "error": {
+                "code": "plan_media_spine_version_stale",
+                "message": "the spine changed",
+            },
+        }
+        return {"job_id": "job_stale"}
+
+    api.routes[("POST", ENROL)] = stale
+
+    with pytest.raises(
+        CommandStopped, match="The story changed after the price was shown"
+    ):
+        _redraw(desk)
+
+    assert len(api.posted(ENROL)) == 1, "no second send under the old price"
+    with pytest.raises(CommandStopped, match="no price was shown"):
+        pc.run_redraw_prop(
+            desk, prop="Wooden Sign", note=NOTE, confirm_spend=True, out=io.StringIO()
+        )
+    assert len(api.posted(ENROL)) == 1
+    assert load_series(desk).spend_log == []
+
+
 def test_one_picture_still_waits_for_the_yes_and_spends_nothing(
     desk: Path, api: FakeApi, capsys: pytest.CaptureFixture[str]
 ) -> None:

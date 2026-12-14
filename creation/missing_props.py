@@ -8,8 +8,10 @@ import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 from creation.episode_commands import (
+    RESTARTABLE_JOB_STATUSES,
     CommandStopped,
     _desk_session,
     _hold_for_look,
@@ -19,7 +21,12 @@ from creation.episode_commands import (
 from creation.harness.http_util import api_error_text
 from creation.ops.floor import record_spend, take_job_booked
 from creation.production_state import load_production, save_production
-from creation.prop_commands import _error_code, _save_pictures, draw_owed_pictures
+from creation.prop_commands import (
+    StoryChanged,
+    _error_code,
+    _save_pictures,
+    draw_owed_pictures,
+)
 from creation.story_objects import owed_digest, owed_pictures
 
 DRAW_PROPS_MAX_USD = 1.00
@@ -451,18 +458,16 @@ def _finish_batch(
 def _run_batch_job(
     desk: Path, run: Any, batch: Mapping[str, Any], spine: Mapping[str, Any], out: Any
 ) -> None:
-    """Run (or pick up) the batch's job; a job that ended failed clears the batch."""
+    """Run (or pick up) the batch's job; a changed story or a job that ended failed clears the batch."""
 
     unit = str(batch["unit"])
     try:
         draw_owed_pictures(
-            desk,
-            run,
-            spine,
-            unit=unit,
-            what="the owed object pictures",
-            terminal_name=f"{unit}-terminal",
+            desk, run, spine, unit=unit, terminal_name=f"{unit}-terminal"
         )
+    except StoryChanged:
+        _drop_batch(desk, unit)
+        raise
     except CommandStopped:
         if unit not in load_production(desk).pending:
             _drop_batch(desk, unit)
@@ -472,6 +477,21 @@ def _run_batch_job(
                 file=out,
             )
         raise
+
+
+def _saved_job_status(run: Any, pending: Mapping[str, Any]) -> str | None:
+    """The saved picture job's status on the server, or ``None`` when there is no saved job or no answer."""
+
+    job_id = pending.get("job_id")
+    if not job_id:
+        return None
+    code, payload = run.get_optional(
+        f"/v1/video-generations/{quote(str(job_id), safe='')}"
+    )
+    if code != 200 or not isinstance(payload, Mapping):
+        return None
+    status = payload.get("status")
+    return str(status) if status else None
 
 
 def _resume_batch(
@@ -504,6 +524,18 @@ def _resume_batch(
     )
     pending = load_production(desk).pending.get(unit)
     if pending is not None:
+        status = _saved_job_status(run, pending)
+        if status in RESTARTABLE_JOB_STATUSES:
+            production = load_production(desk)
+            production.pending.pop(unit, None)
+            production.attempts[unit] = production.attempts.get(unit, 0) + 1
+            save_production(desk, production)
+            _drop_batch(desk, unit)
+            raise CommandStopped(
+                f"the picture job from the earlier yes ({pending.get('job_id')}) ended "
+                f"{status}; nothing more was sent and nothing was booked from it. "
+                "Run draw-props again for a fresh price."
+            )
         _run_batch_job(desk, run, batch, run.spine(spine_id), out)
     return _finish_batch(desk, run, ep, batch, out)
 
