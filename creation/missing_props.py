@@ -25,8 +25,9 @@ from creation.prop_commands import (
     _error_code,
     _save_pictures,
     draw_owed_pictures,
+    stop_for_waiting_suggestions,
 )
-from creation.story_objects import owed_digest, owed_pictures, suggested_objects
+from creation.story_objects import owed_digest, owed_pictures
 
 DRAW_PROPS_MAX_USD = 1.00
 _BATCH = "draw-props-batch"
@@ -586,13 +587,7 @@ def run_draw_props(
             )
             return []
         spine = run.spine(state.spine_id or "")
-        waiting = suggested_objects(spine)
-        if waiting:
-            raise CommandStopped(
-                f"{len(waiting)} suggested object(s) are waiting: {_names(waiting)}. The picture job would draw "
-                "them too, so keep each with `keep-prop` or remove it with `remove-prop` first, then run "
-                "draw-props again. Nothing was sent."
-            )
+        stop_for_waiting_suggestions(spine, command="draw-props")
         cost = report.get("draw_cost_usd")
         usd = _usd(cost)
         cast_owed, props_owed = owed_pictures(spine)

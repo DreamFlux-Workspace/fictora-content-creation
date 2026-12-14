@@ -173,6 +173,33 @@ def test_picture_states(asset: dict[str, Any] | None, state: str) -> None:
 # --- redraw-prop ----------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("confirm", [False, True])
+def test_redraw_prop_stops_plainly_while_suggested_objects_wait(
+    desk: Path, api: FakeApi, confirm: bool
+) -> None:
+    set_phase(desk, "wait_board")
+    _serve(api)
+    api.spine_doc["props"].append(
+        _sign(prop_id="prop_lamp", name="Paper lamp", proposed=True)
+    )
+    out = io.StringIO()
+
+    with pytest.raises(
+        CommandStopped,
+        match=r"1 suggested object\(s\) are waiting: Paper lamp\. The picture job would draw them too, "
+        r"so keep each with `keep-prop` or remove it with `remove-prop` first, then run redraw-prop again",
+    ):
+        pc.run_redraw_prop(
+            desk, prop="wooden sign", note=NOTE, confirm_spend=confirm, out=out
+        )
+
+    assert "about $" not in out.getvalue()
+    assert api.posted(ENROL) == []
+    assert api.posted(REDRAW) == []
+    assert load_production(desk).drawing_estimates == {}
+    assert load_series(desk).spend_log == []
+
+
 def test_redraw_prop_notes_draws_under_its_own_key_and_books_one_picture(
     desk: Path, api: FakeApi
 ) -> None:
