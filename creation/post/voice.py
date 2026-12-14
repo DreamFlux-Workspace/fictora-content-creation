@@ -666,12 +666,12 @@ def run_voice_gate(
             ]
             voices = voices + with_samples(extra, samples)
         if not keep:
-            from creation.voice_mode import MODEL_GATE_SKIPPED, show_voices
+            from creation.voice_mode import show_voices
 
             voices_now = show_voices(run, spine)
             if not voices_now.locked:
                 print(voices_now.line(), file=out)
-                print(MODEL_GATE_SKIPPED, file=out)
+                print(voices_now.gate_skipped(), file=out)
                 return []
             text = render_gate(desk, spine, approvals, episode=episode, samples=samples)
             print(

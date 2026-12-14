@@ -177,6 +177,41 @@ def test_the_server_answer_and_why(model_show: FakeApi) -> None:
     )
 
 
+def test_a_happywan_show_names_the_kept_voices_its_next_take_sends(
+    model_show: FakeApi,
+) -> None:
+    plain = model_show.routes[("GET", ROUTE)]
+    model_show.routes[("GET", ROUTE)] = lambda *a: {
+        **plain(*a),
+        "kept_voices": [
+            {"cast_id": "cast_mio", "name": "Mio", "seconds": 4.0},
+            {"cast_id": "cast_shun", "name": "Shun", "seconds": 3.25},
+        ],
+    }
+
+    voices = show_voices(model_show, model_show.spine_doc)
+
+    assert voices.line() == (
+        "Voices for the next take: the video model speaks in each kept voice for Mio (4.0 s), Shun (3.2 s); "
+        "anyone else from their voice description on the cast card "
+        "(the voices this show's earlier episodes were filmed with)."
+    )
+    assert voices.gate_skipped() == (
+        "Voices gate skipped: this show uses the video model's own voices (voice mode `model`), so there is no "
+        "locked voice to hear or keep. The next take sends the kept voices of Mio, Shun, so they sound as they "
+        "did before."
+    )
+
+
+def test_without_kept_voices_the_gate_says_what_it_always_said(
+    model_show: FakeApi,
+) -> None:
+    assert (
+        show_voices(model_show, model_show.spine_doc).gate_skipped()
+        == MODEL_GATE_SKIPPED
+    )
+
+
 def test_an_older_server_reads_as_locked_and_says_so(api: FakeApi) -> None:
     voices = show_voices(api, api.spine_doc)
 

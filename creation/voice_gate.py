@@ -693,13 +693,13 @@ def gate_text(
     ``""`` when nobody speaks.
     """
 
-    from creation.voice_mode import MODEL_GATE_SKIPPED, voices_for_film
+    from creation.voice_mode import voices_for_film
 
     voices = voices_for_film(desk, run, spine)
     if not speaking_voices(spine, episode=episode):
         return ""
     if not voices.locked:
-        return "\n".join([voices.line(), MODEL_GATE_SKIPPED])
+        return "\n".join([voices.line(), voices.gate_skipped()])
     body, approvals = sync_approvals(desk, run, spine)
     samples = server_first_line_samples(
         run, str(spine.get("spine_id") or ""), episode=episode
