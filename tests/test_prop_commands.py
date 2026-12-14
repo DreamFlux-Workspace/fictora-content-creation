@@ -16,6 +16,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 
 from conftest import SHOWN_PRICES, set_phase
@@ -24,7 +25,7 @@ from creation import orchestrate
 from creation import prop_commands as pc
 from creation.cli_produce import main as produce_main
 from creation.episode_commands import CommandStopped
-from creation.harness.http_util import ConnectionDropped
+from creation.harness.http_util import ApiRefused, ConnectionDropped
 from creation.ops.state import load_series
 from creation.production_state import load_production
 from fake_api import FakeApi, png_bytes
@@ -422,6 +423,76 @@ def test_a_failed_redraw_job_forgets_the_price_so_the_old_yes_never_resends(
         )
     assert len(api.posted(ENROL)) == 1
     assert load_series(desk).spend_log == []
+
+
+def _api_refused(status: int, code: str) -> ApiRefused:
+    return ApiRefused(
+        f"HTTP {status} POST {ENROL}: {code}: the server's own words",
+        status=status,
+        body={"error": {"code": code, "message": "the server's own words"}},
+    )
+
+
+def test_a_refused_redraw_job_forgets_the_price_and_the_key(
+    desk: Path, api: FakeApi
+) -> None:
+    _serve(api)
+    api.routes[("POST", ENROL)] = _api_refused(409, "pitch_not_approved")
+
+    with pytest.raises(
+        CommandStopped,
+        match=r"^The server refused the picture job: HTTP 409 .*pitch_not_approved: .*"
+        r"Nothing was sent; run the command again for a fresh price\.$",
+    ):
+        _redraw(desk)
+
+    unit = f"prop-{SIGN_ID}-{_digest()}"
+    production = load_production(desk)
+    assert unit not in production.pending
+    assert unit not in production.drawing_estimates
+    assert production.attempts[unit] == 1
+    with pytest.raises(CommandStopped, match="no price was shown"):
+        pc.run_redraw_prop(
+            desk, prop="Wooden Sign", note=NOTE, confirm_spend=True, out=io.StringIO()
+        )
+    assert len(api.posted(ENROL)) == 1
+    assert load_series(desk).spend_log == []
+
+
+@pytest.mark.parametrize(
+    "lost",
+    [
+        httpx.ConnectError("connection refused"),
+        httpx.ReadTimeout("timed out"),
+        _api_refused(500, "internal_error"),
+        _api_refused(409, "idempotency_conflict"),
+    ],
+    ids=["connect", "timeout", "5xx", "idempotency_conflict"],
+)
+def test_a_redraw_send_with_no_clear_refusal_resumes_under_the_same_key(
+    desk: Path, api: FakeApi, lost: BaseException
+) -> None:
+    count = _serve(api)
+    draw = api.routes[("POST", ENROL)]
+
+    def lost_once(m: str, p: str, body: dict[str, Any] | None) -> dict[str, Any]:
+        api.routes[("POST", ENROL)] = draw
+        raise lost
+
+    api.routes[("POST", ENROL)] = lost_once
+    with pytest.raises(type(lost)):
+        _redraw(desk)
+
+    path = pc.run_redraw_prop(
+        desk, prop="Wooden Sign", note=NOTE, confirm_spend=True, out=io.StringIO()
+    )
+
+    assert path is not None
+    keys = _enrol_keys(api)
+    assert len(keys) == 2 and keys[0] == keys[1], "resent under the same key"
+    assert str(keys[0]).endswith(f"-prop-{SIGN_ID}-{_digest()}-a1")
+    assert count["enrol"] == 1, "one job admitted in all"
+    assert len(load_series(desk).spend_log) == 1
 
 
 @pytest.mark.parametrize("ended", ["failed", "cancelled"])

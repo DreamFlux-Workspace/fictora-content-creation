@@ -94,6 +94,7 @@ from creation import line_fit
 from creation import note_outfit
 from creation.lane_features import SOUND_NOTES_OFF, sound_notes_supported
 from creation.harness.http_util import (
+    ApiRefused,
     api_error_text,
     describe_job_error,
     voices_hold_text,
@@ -344,6 +345,10 @@ class JobEnded(CommandStopped):
     """A saved job had ended failed or cancelled; it was dropped and nothing more was sent."""
 
 
+class JobRefused(JobEnded):
+    """The server refused a send that spends under a yes; its key was dropped, so the next run prices afresh."""
+
+
 class EditRefused(CommandStopped):
     """An ``edit`` / ``line`` change the server did not take, after its changes were printed.
 
@@ -578,6 +583,9 @@ def run_unit(
     restart_dead
         A saved job that ended failed or cancelled is sent again under a new key; when False it
         is dropped and :class:`JobEnded` is raised, so a spend's yes never covers a second send.
+        When False a send the server refused (:func:`started_nothing`) is dropped the same way
+        and :class:`JobRefused` is raised: the server judges a resend on the story as it is
+        then and keeps no record of a refusal, so the old yes must not reach it.
 
     Returns
     -------
@@ -588,6 +596,8 @@ def run_unit(
     ------
     JobEnded
         ``restart_dead`` is False and the saved job had ended.
+    JobRefused
+        ``restart_dead`` is False and the server refused the send.
     CommandStopped
         When the job ends failed or cancelled (the message names the server's code and rule).
     """
@@ -617,7 +627,19 @@ def run_unit(
             file=sys.stderr,
         )
     else:
-        response = run.post(path, body, idempotency_key=str(pending["key"]))
+        try:
+            response = run.post(path, body, idempotency_key=str(pending["key"]))
+        except ApiRefused as exc:
+            if restart_dead or not started_nothing(exc):
+                raise
+            state = load_production(desk)
+            state.pending.pop(unit, None)
+            state.attempts[unit] = state.attempts.get(unit, 0) + 1
+            save_production(desk, state)
+            raise JobRefused(
+                f"The server refused the picture job: {exc.code}. "
+                "Nothing was sent; run the command again for a fresh price."
+            ) from exc
         job_id = admitted_job_id(response)
         if not job_id:
             raise CommandStopped(
@@ -706,6 +728,31 @@ def restart_dead_saved_job(
 
 #: A saved job in one of these states is over without a result; ``run_unit`` starts a fresh one.
 RESTARTABLE_JOB_STATUSES = frozenset({"cancelled", "failed"})
+
+
+def started_nothing(exc: ApiRefused) -> bool:
+    """Whether an error answer to a send means the server started nothing under its key.
+
+    A 4xx is the route refusing before any job or key record exists. Two answers
+    leave the key in doubt and are not counted: a 5xx (the send may have got
+    through), and ``409 idempotency_conflict`` (the key already holds a job, sent
+    by an earlier try whose answer was lost). No answer at all is an
+    ``httpx`` error, never an :class:`ApiRefused`.
+
+    Parameters
+    ----------
+    exc
+        The send's error answer.
+
+    Returns
+    -------
+    bool
+        True when the key can be dropped and nothing on the server is left behind.
+    """
+
+    error = exc.body.get("error") if isinstance(exc.body, Mapping) else None
+    code = error.get("code") if isinstance(error, Mapping) else None
+    return 400 <= exc.status < 500 and code != "idempotency_conflict"
 
 
 # --- Arc and briefs ------------------------------------------------------------------------------

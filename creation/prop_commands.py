@@ -607,6 +607,7 @@ def draw_owed_pictures(
         The server refused the job because the story changed.
     JobEnded
         The saved job had ended failed or cancelled; it is never sent again under the old price.
+        Its :class:`JobRefused` subclass: the server refused the send, and its key was dropped.
     CommandStopped
         The job failed.
     """
