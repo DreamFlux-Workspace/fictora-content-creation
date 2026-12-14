@@ -2017,9 +2017,7 @@ def run_step(
             spine_now = run.spine(state.spine_id)
             # A young creature's proportions, sparkle on adults and an adult's face at their stated age
             # are the server's own swaps now (fictora-drama #969, decisions C12; cast_drawing_anchors).
-            for line in [
-                *one_sided_side_lines(spine_now),
-            ]:
+            for line in one_sided_side_lines(spine_now):
                 _note(ep_dir, line)
             owing: set[str] | None = None
             if ep >= 2:
