@@ -775,18 +775,16 @@ def started_nothing(exc: ApiRefused) -> bool:
 
 
 def resend_refused_text(key: str) -> str:
-    """The stop for a refused resend: the key it kept, and what to look for on the server.
+    """The stop for a refused resend, naming the key it kept.
 
     The key is the only handle: this path runs only when no job id was saved, and
-    ``status`` does not list pending picture sends, so the operator asks the
-    server for a job started under that key.
+    ``status`` does not list pending picture sends.
     """
 
     return (
         "The server refused a resend, but the first send may have started a job; nothing more "
-        f"was sent (send key {key}). `fictora-produce status --desk D` does not list pending "
-        "picture sends, so ask the server whether a picture job exists under that key, and run "
-        "again only once you know it did not start."
+        f"was sent (send key {key}). Give engineering that send key so they can check whether a "
+        "picture job started under it, and run again only once they say it did not."
     )
 
 
