@@ -88,6 +88,9 @@ class ShowVoices:
     #: (``locked_voices_required`` on the voice-mode answer); a show whose video model keeps one
     #: voice per character gets ``False``. Absent (today's servers): ``True``, the rule as before.
     thoughts_need_locked: bool = True
+    #: ``(name, seconds)`` of each character whose saved voice the next take sends (Wan 3.0 and HappyWan:
+    #: ``kept_voices`` on the voice-mode answer). Empty on other models and on servers before 15 Dec 2026.
+    kept: tuple[tuple[str, float], ...] = ()
 
     @property
     def locked(self) -> bool:
@@ -104,7 +107,25 @@ class ShowVoices:
     def line(self) -> str:
         """``Voices for the next take: … (why).``"""
 
-        return f"Voices for the next take: {VOICE_MODE_WORDS[self.mode]} ({SOURCE_WORDS.get(self.source, self.source)})."
+        why = SOURCE_WORDS.get(self.source, self.source)
+        if self.locked or not self.kept:
+            return f"Voices for the next take: {VOICE_MODE_WORDS[self.mode]} ({why})."
+        kept = ", ".join(f"{name} ({seconds:.1f} s)" for name, seconds in self.kept)
+        return (
+            f"Voices for the next take: the video model speaks in each kept voice for {kept}; anyone else "
+            f"from their voice description on the cast card ({why})."
+        )
+
+    def gate_skipped(self) -> str:
+        """Why a show on the video model's own voices has no Voices gate."""
+
+        if not self.kept:
+            return MODEL_GATE_SKIPPED
+        return (
+            "Voices gate skipped: this show uses the video model's own voices (voice mode `model`), so there is no "
+            f"locked voice to hear or keep. The next take sends the kept voices of {', '.join(n for n, _ in self.kept)}, "
+            "so they sound as they did before."
+        )
 
 
 def _spine_id(spine: Mapping[str, Any]) -> str:
@@ -118,6 +139,14 @@ def _from_spine(spine: Mapping[str, Any], source: str) -> ShowVoices:
     if stored == "locked":
         return ShowVoices("locked", "show")
     return ShowVoices("locked", source)
+
+
+def _kept_voices(rows: Any) -> tuple[tuple[str, float], ...]:
+    return tuple(
+        (str(row["name"]), float(row.get("seconds") or 0))
+        for row in rows or ()
+        if isinstance(row, Mapping) and row.get("name")
+    )
 
 
 def show_voices(run: _Api, spine: Mapping[str, Any]) -> ShowVoices:
@@ -157,6 +186,7 @@ def show_voices(run: _Api, spine: Mapping[str, Any]) -> ShowVoices:
                 int(answer.get("filmed_takes") or 0),
                 int(answer.get("model_voice_takes") or 0),
                 answer.get("locked_voices_required") is not False,
+                _kept_voices(answer.get("kept_voices")),
             )
     error = answer.get("error") if isinstance(answer, Mapping) else None
     if status in (404, 405) and not (isinstance(error, Mapping) and error.get("code")):
