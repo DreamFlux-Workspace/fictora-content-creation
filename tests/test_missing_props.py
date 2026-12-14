@@ -641,7 +641,10 @@ def test_a_refused_resend_after_a_lost_answer_keeps_the_key_and_sends_nothing_mo
     with pytest.raises(
         CommandStopped,
         match=r"^The server refused a resend, but the first send may have started a job; "
-        r"nothing more was sent\. Check `fictora-produce status --desk D` before running again\.$",
+        r"nothing more was sent \(send key \S+-%s-a1\)\. "
+        r"`fictora-produce status --desk D` does not list pending picture sends, so ask the "
+        r"server whether a picture job exists under that key, and run again only once you "
+        r"know it did not start\.$" % UNIT,
     ):
         mp.run_draw_props(desk, out=io.StringIO())
 

@@ -587,7 +587,7 @@ def run_unit(
         same way and :class:`JobRefused` is raised: the server judges a resend on the story as
         it is then and keeps no record of a refusal, so the old yes must not reach it. A
         refused resend keeps its key (the route's guards run before the replay, so the first
-        send's job may be running) and stops with :data:`RESEND_REFUSED`.
+        send's job may be running) and stops with :func:`resend_refused_text`.
 
     Returns
     -------
@@ -643,13 +643,13 @@ def run_unit(
             if restart_dead or not started_nothing(exc):
                 raise
             if resend:
-                raise CommandStopped(RESEND_REFUSED) from exc
+                raise CommandStopped(resend_refused_text(str(pending["key"]))) from exc
             state = load_production(desk)
             state.pending.pop(unit, None)
             state.attempts[unit] = state.attempts.get(unit, 0) + 1
             save_production(desk, state)
             raise JobRefused(
-                f"The server refused the picture job: {exc.code}. "
+                f"The server refused the picture job: {exc.message}. "
                 "Nothing was sent; run the command again for a fresh price."
             ) from exc
         job_id = admitted_job_id(response)
@@ -774,10 +774,20 @@ def started_nothing(exc: ApiRefused) -> bool:
     )
 
 
-RESEND_REFUSED = (
-    "The server refused a resend, but the first send may have started a job; nothing more "
-    "was sent. Check `fictora-produce status --desk D` before running again."
-)
+def resend_refused_text(key: str) -> str:
+    """The stop for a refused resend: the key it kept, and what to look for on the server.
+
+    The key is the only handle: this path runs only when no job id was saved, and
+    ``status`` does not list pending picture sends, so the operator asks the
+    server for a job started under that key.
+    """
+
+    return (
+        "The server refused a resend, but the first send may have started a job; nothing more "
+        f"was sent (send key {key}). `fictora-produce status --desk D` does not list pending "
+        "picture sends, so ask the server whether a picture job exists under that key, and run "
+        "again only once you know it did not start."
+    )
 
 
 # --- Arc and briefs ------------------------------------------------------------------------------
