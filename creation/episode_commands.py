@@ -9033,12 +9033,14 @@ def add_episode_parsers(
         action="store_true",
         help="The human said yes to the price the first run printed (always needed to draw).",
     )
+    from creation.missing_props import DRAW_PROPS_MAX_USD
+
     props_draw.add_argument(
         "--max-usd",
         type=float,
-        default=1.00,
-        help="The most the batch may cost (default $1.00); a higher server price is refused. "
-        "Raise it only when the human said yes to that price.",
+        default=DRAW_PROPS_MAX_USD,
+        help=f"The most the batch may cost (default ${DRAW_PROPS_MAX_USD:.2f}); a higher server price is "
+        "refused. Raise it only when the human said yes to that price.",
     )
     prop_redraw = sub.add_parser(
         "redraw-prop",

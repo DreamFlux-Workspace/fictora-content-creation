@@ -562,12 +562,10 @@ def draw_owed_pictures(
     what: str,
     terminal_name: str,
 ) -> tuple[dict[str, Any], list[tuple[str, str]], list[tuple[str, str]]]:
-    """Run one picture job (``cast/enrol``) under ``unit``'s key; the server draws only what the story owes.
+    """Run one picture job (``cast/enrol``) under ``unit``; the server draws only what the story owes.
 
-    The key is ``<desk prefix>-<unit>-aN`` (:func:`run_unit`), so a run cut off
-    mid-job picks up the same job. A story that changed mid-draw
-    (:data:`STALE_DRAW_CODE`) is read again and drawn once more. The desk's
-    phase is never changed.
+    A run cut off mid-job picks up the same job. A story that changed mid-draw
+    is read again and drawn once more.
 
     Parameters
     ----------
@@ -589,6 +587,11 @@ def draw_owed_pictures(
     tuple
         The story after the job, then the objects and the characters whose picture was drawn
         (owed before, no longer owed after), each ``(id, name)``.
+
+    Raises
+    ------
+    CommandStopped
+        The job failed, or the story changed twice while it was drawn.
     """
 
     state = load_production(desk)

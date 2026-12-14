@@ -1,12 +1,9 @@
-"""Story objects the brief lists: see the missing and late ones, add or back-date them, and draw the pictures owed.
-
-The server owns the list, the records and the price (``/story-objects/*``); the
-kit sends the operator's words and prints the answers.
-"""
+"""Story objects the brief lists: see the missing and late ones, add or back-date them, and draw the pictures owed."""
 
 from __future__ import annotations
 
 import hashlib
+import math
 import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -21,13 +18,12 @@ from creation.episode_commands import (
 )
 from creation.harness.http_util import api_error_text
 from creation.ops.floor import record_spend
-from creation.prices import STILL_USD
 from creation.production_state import load_production, save_production
 from creation.prop_commands import _error_code, _save_pictures, draw_owed_pictures
 from creation.story_objects import owed_digest, owed_pictures
 
-#: The most ``draw-props --confirm-spend`` spends on one batch unless ``--max-usd`` says more.
 DRAW_PROPS_MAX_USD = 1.00
+_BATCH = "draw-props-batch"
 
 _BACKDATE_WORDS = {
     "already_first": "already starts on the first episode whose boards name it (nothing changed)",
@@ -260,22 +256,31 @@ def run_backdate_props(
 def _usd(value: Any) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
+    if not math.isfinite(value) or value < 0:
+        return None
     return float(value)
 
 
-def _why_no_yes(
+def _names(items: Sequence[tuple[str, str]]) -> str:
+    return ", ".join(name for _, name in items)
+
+
+def _blocker(
     *,
     owed: int,
     usd: float | None,
     cost: Any,
     max_usd: float,
     cast_owed: list[tuple[str, str]],
+    props_owed: list[tuple[str, str]],
+    shown: float | None,
+    confirm_spend: bool,
 ) -> str | None:
-    """Why a yes cannot draw this batch, or ``None``: a missing or too-high server price, or cast owed too."""
+    """Why a yes cannot draw this batch now, or ``None`` when it may."""
 
     if usd is None:
         return (
-            f"the server said {owed} object picture(s) are owed but gave no price for them "
+            f"the server said {owed} object picture(s) are owed but gave no usable price for them "
             f"(draw_cost_usd: {cost!r}), so a yes would not be a yes to a known price"
         )
     if usd > max_usd + 1e-9:
@@ -283,14 +288,106 @@ def _why_no_yes(
             f"the server's price for {owed} object picture(s) is ${usd:.2f}, over the ${max_usd:.2f} cap. "
             "If the human said yes to that price knowingly, run again with --max-usd set to at least it"
         )
-    if cast_owed:
-        names = ", ".join(name for _, name in cast_owed)
+    if len(props_owed) != owed:
+        listed = _names(props_owed) or "none"
         return (
-            f"the story also owes {len(cast_owed)} cast picture(s) ({names}). One picture job draws those "
-            "too, and the server's price covers object pictures only. Draw the cast first (`step` at the "
-            "plates, or redraw-plate), then run draw-props again"
+            f"the server counts {owed} object picture(s) owed, but the story as read shows "
+            f"{len(props_owed)} ({listed}), so the price may not match what one job draws. "
+            "Tell the Fictora team"
         )
+    if cast_owed:
+        return (
+            f"the story also owes {len(cast_owed)} cast picture(s) ({_names(cast_owed)}). One picture job "
+            "draws those too, and the server's price covers object pictures only. Draw the cast first "
+            "(`step` at the plates, or redraw-plate), then run draw-props again"
+        )
+    if not confirm_spend:
+        return None
+    if shown is None:
+        return "no price was shown for these objects on this desk"
+    if abs(shown - usd) > 0.001:
+        return f"the price changed from ${shown:.2f} to ${usd:.2f} since it was shown"
     return None
+
+
+def _finish_batch(
+    desk: Path, run: Any, ep: int, batch: Mapping[str, Any], out: Any
+) -> list[Path]:
+    """Save and book what the batch's job drew, then clear the batch; what it did not draw stays owed."""
+
+    spine = run.spine(load_production(desk).spine_id or "")
+    _, still = owed_pictures(spine)
+    still_ids = {pid for pid, _ in still}
+    asked = [(str(pid), str(name)) for pid, name in batch["props"]]
+    drawn = [(pid, name) for pid, name in asked if pid not in still_ids]
+    left = [(pid, name) for pid, name in asked if pid in still_ids]
+    saved = _save_pictures(desk, spine, ep=ep, props=drawn, cast=[]) if drawn else {}
+    each = float(batch["usd"]) / int(batch["owed"])
+    for pid, _ in drawn:
+        record_spend(desk, episode=ep, usd=each, unit=f"object-picture:{pid}")
+    production = load_production(desk)
+    production.pending.pop(_BATCH, None)
+    production.drawing_estimates.pop(str(batch["unit"]), None)
+    save_production(desk, production)
+    if not drawn:
+        raise CommandStopped(
+            "the picture job finished but no object has a new picture on the story (it failed, never started, "
+            "or the server handed back an earlier job). Nothing was booked; run draw-props again for a new "
+            "price, and tell the Fictora team if it happens again."
+        )
+    booked = each * len(drawn)
+    _note(
+        desk,
+        ep,
+        f"owed object pictures drawn: {_names(drawn)}; {len(drawn)} picture(s), ${booked:.2f}.",
+    )
+    for pid, name in drawn:
+        if pid in saved:
+            print(str(saved[pid]), file=out)
+        else:
+            print(
+                f"!! {name} ({pid}) was drawn but its picture could not be saved on the desk; "
+                "see `fictora-produce props`.",
+                file=out,
+            )
+    print(
+        f"{len(drawn)} object picture(s) drawn (${booked:.2f}); the desk's step is where it was.",
+        file=out,
+    )
+    if left:
+        print(
+            f"{len(left)} object picture(s) are still owed ({_names(left)}); run draw-props again for their price.",
+            file=out,
+        )
+    again = "" if production.phase == "wait_plates" else " --again"
+    print(
+        "Show the new pictures to the human; one yes covers the cast and objects: "
+        f"fictora-produce approve --desk {desk} --gate plates{again} ($0, draws nothing). "
+        "Until then boards are drawn without these pictures.",
+        file=out,
+    )
+    return list(saved.values())
+
+
+def _resume_batch(
+    desk: Path, run: Any, ep: int, batch: Mapping[str, Any], out: Any
+) -> list[Path]:
+    unit = str(batch["unit"])
+    print(
+        f"Picking up the object pictures the human already said yes to ({len(batch['props'])} picture(s), "
+        f"${float(batch['usd']):.2f}); no second charge.",
+        file=out,
+    )
+    if unit in load_production(desk).pending:
+        draw_owed_pictures(
+            desk,
+            run,
+            run.spine(load_production(desk).spine_id or ""),
+            unit=unit,
+            what="the owed object pictures",
+            terminal_name=f"{unit}-terminal",
+        )
+    return _finish_batch(desk, run, ep, batch, out)
 
 
 def run_draw_props(
@@ -300,18 +397,12 @@ def run_draw_props(
     max_usd: float = DRAW_PROPS_MAX_USD,
     out: Any = None,
 ) -> list[Path]:
-    """Draw every object picture the story owes, in one picture job. Prices first; draws only with the yes.
+    """Draw every object picture the story owes, in one picture job, at the server's price.
 
-    The price is the server's (``GET /story-objects/missing``: ``pictures_owed``
-    and ``draw_cost_usd``). The first run prints it and sends nothing. With
-    ``--confirm-spend`` the price is read and printed again, and nothing is sent
-    when it is missing, over ``max_usd``, not the one shown, or when cast
-    pictures are owed too. Then one ``cast/enrol`` job draws what the story owes
-    (:func:`creation.prop_commands.draw_owed_pictures`) under the key
-    ``<desk prefix>-props-owed-<hash of the owed prop ids>-aN``: a rerun after a
-    cut-off picks up the same job. Object pictures are story-wide, so this runs
-    whatever episode the desk is on; the episode only names the files. The
-    desk's phase is never changed.
+    The first run prints the price and sends nothing; ``confirm_spend`` after the
+    human's yes prints it again and draws. A run cut off after the yes is picked
+    up by the next run, with no second charge. Object pictures are story-wide:
+    this runs whatever episode the desk is on, and the episode only names the files.
 
     Parameters
     ----------
@@ -332,16 +423,24 @@ def run_draw_props(
     Raises
     ------
     CommandStopped
-        The server's refusal, a yes that cannot be honoured, or a job that drew no new object picture.
+        A bad ``max_usd``, the server's refusal, a yes that cannot be honoured, or a job that drew no
+        new object picture.
     """
 
     out = out or sys.stdout
+    if not math.isfinite(max_usd) or max_usd < 0:
+        raise CommandStopped(
+            f"--max-usd must be a dollar amount of 0 or more, not {max_usd}. Nothing was sent."
+        )
     _hold_for_pitch(desk, "draw-props")
     _hold_for_look(desk, "draw-props")
     desk, state, run = _desk_session(desk)
     ep = state.episode_ordinal
     command = f"fictora-produce draw-props --desk {desk}"
     try:
+        batch = load_production(desk).pending.get(_BATCH)
+        if batch:
+            return _resume_batch(desk, run, ep, batch, out)
         status, report = run.get_optional(
             f"/v1/spines/{state.spine_id}/story-objects/missing"
         )
@@ -361,27 +460,41 @@ def run_draw_props(
         spine = run.spine(state.spine_id or "")
         cast_owed, props_owed = owed_pictures(spine)
         unit = f"props-owed-{owed_digest([pid for pid, _ in props_owed])}"
-        price = (
-            f"{owed} object picture(s) owed; drawing them costs about ${usd:.2f} in all."
-            if usd is not None
-            else f"{owed} object picture(s) owed; the server gave no price."
-        )
-        print(price, file=out)
+        if usd is None:
+            print(
+                f"{owed} object picture(s) owed; the server gave no usable price.",
+                file=out,
+            )
+        else:
+            print(
+                f"{owed} object picture(s) owed; drawing them costs about ${usd:.2f} in all.",
+                file=out,
+            )
         if props_owed:
-            print(f"  Objects: {', '.join(name for _, name in props_owed)}", file=out)
-        blocker = _why_no_yes(
-            owed=owed, usd=usd, cost=cost, max_usd=max_usd, cast_owed=cast_owed
-        )
+            print(f"  Objects: {_names(props_owed)}", file=out)
         production = load_production(desk)
-        shown = production.drawing_estimates.get(unit)
+        blocker = _blocker(
+            owed=owed,
+            usd=usd,
+            cost=cost,
+            max_usd=max_usd,
+            cast_owed=cast_owed,
+            props_owed=props_owed,
+            shown=production.drawing_estimates.get(unit),
+            confirm_spend=confirm_spend,
+        )
+        if blocker and not confirm_spend:
+            print(
+                f"Nothing was drawn. A yes cannot draw this yet: {blocker}.", file=out
+            )
+            return []
+        if blocker:
+            raise CommandStopped(
+                f"draw-props --confirm-spend did NOT draw: {blocker}. Nothing was sent or charged. "
+                f"Show the price to the human, then run `{command}` again on its own line."
+            )
         if not confirm_spend:
-            if blocker:
-                print(
-                    f"Nothing was drawn. A yes cannot draw this yet: {blocker}.",
-                    file=out,
-                )
-                return []
-            production.drawing_estimates[unit] = float(usd or 0.0)
+            production.drawing_estimates[unit] = usd
             save_production(desk, production)
             print(
                 "Nothing was drawn. Run again with --confirm-spend to draw.\n"
@@ -389,22 +502,14 @@ def run_draw_props(
                 file=out,
             )
             return []
-        if blocker is None and shown is None:
-            blocker = "no price was shown for these objects on this desk"
-        elif blocker is None and usd is not None and abs(shown - usd) > 0.001:
-            blocker = (
-                f"the price changed from ${shown:.2f} to ${usd:.2f} since it was shown"
-            )
-        if blocker:
-            raise CommandStopped(
-                f"draw-props --confirm-spend did NOT draw: {blocker}. Nothing was sent or charged. "
-                f"Show the price to the human, then run `{command}` again on its own line."
-            )
+        batch = {"unit": unit, "props": props_owed, "usd": usd, "owed": owed}
+        production.pending[_BATCH] = batch
+        save_production(desk, production)
         print(
             f"Drawing with the human's yes: {owed} object picture(s), ${usd:.2f}.",
             file=out,
         )
-        spine, drawn_props, drawn_cast = draw_owed_pictures(
+        draw_owed_pictures(
             desk,
             run,
             spine,
@@ -412,45 +517,9 @@ def run_draw_props(
             what="the owed object pictures",
             terminal_name=f"{unit}-terminal",
         )
-        if not drawn_props:
-            raise CommandStopped(
-                "the picture job finished but no object has a new picture on the story (the server may have "
-                "handed back an earlier job). Nothing was booked; check `fictora-produce props` and tell the "
-                "Fictora team."
-            )
-        saved = _save_pictures(desk, spine, ep=ep, props=drawn_props, cast=drawn_cast)
+        return _finish_batch(desk, run, ep, batch, out)
     finally:
         run.client.close()
-    each = float(usd or 0.0) / owed
-    for pid, _ in drawn_props:
-        record_spend(desk, episode=ep, usd=each, unit=f"object-picture:{pid}")
-    for cid, _ in drawn_cast:
-        record_spend(desk, episode=ep, usd=float(STILL_USD), unit=f"plate-owed:{cid}")
-    production = load_production(desk)
-    production.drawing_estimates.pop(unit, None)
-    save_production(desk, production)
-    booked = each * len(drawn_props) + float(STILL_USD) * len(drawn_cast)
-    names = ", ".join(name for _, name in drawn_props)
-    _note(
-        desk,
-        ep,
-        f"owed object pictures drawn: {names}; {len(drawn_props)} picture(s), ${booked:.2f}.",
-    )
-    paths = list(saved.values())
-    for path in paths:
-        print(str(path), file=out)
-    print(
-        f"{len(drawn_props)} object picture(s) drawn (${booked:.2f}); the desk's step is where it was.",
-        file=out,
-    )
-    again = "" if production.phase == "wait_plates" else " --again"
-    print(
-        "Show the new pictures to the human; one yes covers the cast and objects: "
-        f"fictora-produce approve --desk {desk} --gate plates{again} ($0, draws nothing). "
-        "Until then boards are drawn without these pictures.",
-        file=out,
-    )
-    return paths
 
 
 __all__ = [

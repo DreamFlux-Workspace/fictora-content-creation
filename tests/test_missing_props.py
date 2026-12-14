@@ -453,8 +453,10 @@ def test_draw_props_with_nothing_owed_says_so_and_stops(
 @pytest.mark.parametrize(
     ("cost", "max_usd", "says"),
     [
-        (None, 1.00, "gave no price"),
-        ("0.30", 1.00, "gave no price"),
+        (None, 1.00, "gave no usable price"),
+        ("0.30", 1.00, "gave no usable price"),
+        (float("nan"), 1.00, "gave no usable price"),
+        (-0.30, 1.00, "gave no usable price"),
         (3.00, 1.00, r"\$3\.00, over the \$1\.00 cap"),
     ],
 )
@@ -528,3 +530,118 @@ def test_a_refused_picture_job_prints_the_servers_words(
         mp.run_draw_props(desk, confirm_spend=True, out=io.StringIO())
 
     assert load_series(desk).spend_log == []
+
+
+def test_a_server_count_the_story_does_not_match_refuses_the_yes(
+    desk: Path, api: FakeApi
+) -> None:
+    _owed_story(api)
+    api.routes[("GET", MISSING)]["pictures_owed"] = 3
+    mp.run_draw_props(desk, out=io.StringIO())
+
+    with pytest.raises(
+        CommandStopped,
+        match=r"server counts 3 object picture\(s\) owed, but the story as read shows 2",
+    ):
+        mp.run_draw_props(desk, confirm_spend=True, out=io.StringIO())
+
+    assert api.posted(ENROL) == []
+
+
+@pytest.mark.parametrize("cap", [float("nan"), float("inf"), -1.0])
+def test_a_bad_cap_is_refused_before_anything_is_sent(
+    desk: Path, api: FakeApi, cap: float
+) -> None:
+    _owed_story(api)
+
+    with pytest.raises(CommandStopped, match="--max-usd must be"):
+        mp.run_draw_props(desk, confirm_spend=True, max_usd=cap, out=io.StringIO())
+
+    assert api.calls == []
+
+
+def test_a_run_cut_off_after_the_job_finished_is_picked_up_with_nothing_owed(
+    desk: Path, api: FakeApi, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _owed_story(api)
+    mp.run_draw_props(desk, out=io.StringIO())
+    finish = mp._finish_batch
+
+    def cut_off(*_a: Any, **_kw: Any) -> list[Path]:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(mp, "_finish_batch", cut_off)
+    with pytest.raises(KeyboardInterrupt):
+        mp.run_draw_props(desk, confirm_spend=True, out=io.StringIO())
+    assert load_series(desk).spend_log == []
+    monkeypatch.setattr(mp, "_finish_batch", finish)
+    api.routes[("GET", MISSING)] = {
+        **_missing(),
+        "pictures_owed": 0,
+        "draw_cost_usd": 0.0,
+    }
+    out = io.StringIO()
+
+    paths = mp.run_draw_props(desk, out=out)
+
+    assert "no second charge" in out.getvalue()
+    assert len(api.posted(ENROL)) == 1
+    assert sorted(p.name for p in paths) == [
+        "object-ring-ep01-v1.png",
+        "object-umbrella-ep01-v1.png",
+    ]
+    assert [(e.unit, round(e.usd, 2)) for e in load_series(desk).spend_log] == [
+        ("object-picture:prop_umbrella", 0.15),
+        ("object-picture:prop_ring", 0.15),
+    ]
+    assert mp.run_draw_props(desk, out=io.StringIO()) == [], "the batch is cleared"
+
+
+def test_a_run_cut_off_mid_job_picks_up_the_same_job_after_the_owed_set_shrank(
+    desk: Path, api: FakeApi, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _owed_story(api)
+
+    def enrol_umbrella_only(
+        _m: str, _p: str, _body: dict[str, Any] | None
+    ) -> dict[str, Any]:
+        api.jobs["job_props_1"] = {"job_id": "job_props_1", "status": "completed"}
+        api.spine_doc["media_assets"].append(
+            {
+                "relation_type": "prop",
+                "relation_id": "prop_umbrella",
+                "kind": "still",
+                "url": "https://r2.example/prop_umbrella.png",
+                "stale": False,
+                "review_state": "pending",
+            }
+        )
+        return {"job_id": "job_props_1"}
+
+    api.routes[("POST", ENROL)] = enrol_umbrella_only
+    poll = api.poll_job
+
+    def watch_cut_off(*_a: Any, **_kw: Any) -> dict[str, Any]:
+        raise KeyboardInterrupt
+
+    mp.run_draw_props(desk, out=io.StringIO())
+    monkeypatch.setattr(api, "poll_job", watch_cut_off)
+    with pytest.raises(KeyboardInterrupt):
+        mp.run_draw_props(desk, confirm_spend=True, out=io.StringIO())
+    monkeypatch.setattr(api, "poll_job", poll)
+    api.routes[("GET", MISSING)] = {
+        **_missing(),
+        "pictures_owed": 1,
+        "draw_cost_usd": 0.15,
+    }
+    out = io.StringIO()
+
+    paths = mp.run_draw_props(desk, confirm_spend=True, out=out)
+
+    said = out.getvalue()
+    assert len(api.posted(ENROL)) == 1, "the same job is picked up, never sent again"
+    assert [p.name for p in paths] == ["object-umbrella-ep01-v1.png"]
+    assert [(e.unit, round(e.usd, 2)) for e in load_series(desk).spend_log] == [
+        ("object-picture:prop_umbrella", 0.15)
+    ]
+    assert "1 object picture(s) are still owed (Ring)" in said
