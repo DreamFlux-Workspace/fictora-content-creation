@@ -11,8 +11,9 @@ An object picture with no record is found by its name stem and replaced once, on
 lists earlier pictures for it (``superseded_urls``); the new file is then recorded. A cast plate is
 found only through its record, which names the cast id (``owner``) it was saved for, because plate
 numbers differ from one episode to the next and a guess could put one character's picture in
-another's slot. A cast plate with no record is never refreshed (one line says how many plate slots have none); redrawing
-it or rerunning plates records it. Old entries that are only a URL string count as having no owner.
+another's slot. A cast plate with no record is never refreshed (one line says how many plate
+slots have none); redrawing it or rerunning plates records it. Old entries that are only a URL
+string count as having no owner.
 """
 
 from __future__ import annotations
