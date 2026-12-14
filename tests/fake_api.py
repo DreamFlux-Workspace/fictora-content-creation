@@ -203,7 +203,7 @@ class FakeApi:
         return self._answer("GET", path, None)
 
     def get_optional(self, path: str) -> tuple[int, Any]:
-        """GET without raising; an unset ``/v1/video-generations/{id}`` answers 404 (the film poll reads it)."""
+        """GET without raising; a route may answer ``(status, body)``; an unset ``/v1/video-generations/{id}`` answers 404."""
         if (
             path.startswith("/v1/video-generations/")
             and ("GET", path) not in self.routes
@@ -240,9 +240,10 @@ class FakeApi:
             # A deploy whose capabilities the test did not set: read as an older server.
             return 404, {"detail": "Not Found"}
         try:
-            return 200, self._answer("GET", path, None)
+            answer = self._answer("GET", path, None)
         except SystemExit as exc:
             return 409, {"error": {"code": str(exc.code)}}
+        return answer if isinstance(answer, tuple) else (200, answer)
 
     def post(
         self, path: str, body: dict[str, Any], *, idempotency_key: str | None = None

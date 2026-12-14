@@ -8998,6 +8998,19 @@ def add_episode_parsers(
         help="List the story's objects: name, id, where each picture stands, the local file. Free, sends nothing.",
     )
     props.add_argument("--desk", type=Path, required=True)
+    props_extra = props.add_mutually_exclusive_group()
+    props_extra.add_argument(
+        "--missing",
+        action="store_true",
+        help="Objects the brief lists that the story has no record of: name, first episode, boards, lines. "
+        "Free, adds nothing.",
+    )
+    props_extra.add_argument(
+        "--add",
+        nargs="+",
+        metavar="NAME",
+        help="Add these objects (exact names from --missing) to the story. Free; draws nothing.",
+    )
     prop_redraw = sub.add_parser(
         "redraw-prop",
         help=(
@@ -9433,7 +9446,14 @@ def dispatch_episode(args: argparse.Namespace) -> int:
         if args.command in ("props", "keep-prop", "redraw-prop", "remove-prop"):
             from creation import prop_commands
 
-            if args.command == "props":
+            if args.command == "props" and (args.missing or args.add):
+                from creation import missing_props
+
+                if args.missing:
+                    missing_props.run_missing_props(args.desk)
+                else:
+                    missing_props.run_add_props(args.desk, args.add)
+            elif args.command == "props":
                 prop_commands.run_props(args.desk)
             elif args.command == "keep-prop":
                 prop_commands.run_keep_prop(args.desk, prop=args.prop)
