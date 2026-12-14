@@ -173,6 +173,33 @@ def test_picture_states(asset: dict[str, Any] | None, state: str) -> None:
 # --- redraw-prop ----------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("confirm", [False, True])
+def test_redraw_prop_stops_plainly_while_suggested_objects_wait(
+    desk: Path, api: FakeApi, confirm: bool
+) -> None:
+    set_phase(desk, "wait_board")
+    _serve(api)
+    api.spine_doc["props"].append(
+        _sign(prop_id="prop_lamp", name="Paper lamp", proposed=True)
+    )
+    out = io.StringIO()
+
+    with pytest.raises(
+        CommandStopped,
+        match=r"1 suggested object\(s\) are waiting: Paper lamp\. The picture job would draw them too, "
+        r"so keep each with `keep-prop` or remove it with `remove-prop` first, then run redraw-prop again",
+    ):
+        pc.run_redraw_prop(
+            desk, prop="wooden sign", note=NOTE, confirm_spend=confirm, out=out
+        )
+
+    assert "about $" not in out.getvalue()
+    assert api.posted(ENROL) == []
+    assert api.posted(REDRAW) == []
+    assert load_production(desk).drawing_estimates == {}
+    assert load_series(desk).spend_log == []
+
+
 def test_redraw_prop_notes_draws_under_its_own_key_and_books_one_picture(
     desk: Path, api: FakeApi
 ) -> None:
@@ -321,6 +348,20 @@ def test_note_only_posts_the_note_once_and_draws_and_prices_nothing(
     assert _note_only(desk, again) is None
     assert len(api.posted(REDRAW)) == 1, "the same note is not sent twice"
     assert "already carries this note" in again.getvalue()
+
+
+def test_note_only_still_marks_while_suggested_objects_wait(
+    desk: Path, api: FakeApi
+) -> None:
+    count = _serve(api)
+    api.spine_doc["props"].append(
+        _sign(prop_id="prop_lamp", name="Paper lamp", proposed=True)
+    )
+
+    assert _note_only(desk) is None
+
+    assert api.posted(REDRAW) == [{"spine_version": "v5", "text": NOTE}]
+    assert api.posted(ENROL) == [] and count["enrol"] == 0
 
 
 def test_note_only_on_an_object_with_a_note_already_and_no_picture_posts_nothing(
@@ -604,6 +645,32 @@ def test_a_refused_redraw_job_forgets_the_price_and_the_key(
         )
     assert len(api.posted(ENROL)) == 1
     assert load_series(desk).spend_log == []
+
+
+def test_a_redraw_job_already_sent_resumes_and_books_though_a_suggestion_appeared(
+    desk: Path, api: FakeApi
+) -> None:
+    count = _serve(api)
+    draw = api.routes[("POST", ENROL)]
+
+    def lost_once(m: str, p: str, body: dict[str, Any] | None) -> dict[str, Any]:
+        api.routes[("POST", ENROL)] = draw
+        raise httpx.ReadTimeout("timed out")
+
+    api.routes[("POST", ENROL)] = lost_once
+    with pytest.raises(httpx.ReadTimeout):
+        _redraw(desk)
+    api.spine_doc["props"].append(
+        _sign(prop_id="prop_lamp", name="Paper lamp", proposed=True)
+    )
+
+    path = pc.run_redraw_prop(
+        desk, prop="Wooden Sign", note=NOTE, confirm_spend=True, out=io.StringIO()
+    )
+
+    assert path is not None
+    assert count["enrol"] == 1
+    assert [e.unit for e in load_series(desk).spend_log] == [f"object-redraw:{SIGN_ID}"]
 
 
 @pytest.mark.parametrize(
