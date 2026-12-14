@@ -195,3 +195,18 @@ def test_the_episode_filter_keeps_an_entry_without_first_episode_ordinal() -> No
     assert pictures_waiting_for_yes(spine, episode=2) == [("cast_kai", "Kai")]
     assert cast_owing_pictures(spine, episode=7) == [("cast_yui", "Yui")]
     assert owed_for_episode({}, 2) is None
+
+
+def test_the_plates_price_counts_every_portrait_the_enrolment_draws() -> None:
+    spine = {
+        "cast_pictures_owed": [
+            *_first_at(_owed(("cast_yui", "Yui", 7, "plate_missing")), 7),
+            *_first_at(_owed(("cast_kai", "Kai", 2, "plate_missing")), 2),
+        ]
+    }
+
+    assert cast_owing_pictures(spine, episode=2) == [("cast_kai", "Kai")]
+    assert cast_owing_pictures(spine, episode=2, whole_story=True) == [
+        ("cast_yui", "Yui"),
+        ("cast_kai", "Kai"),
+    ]

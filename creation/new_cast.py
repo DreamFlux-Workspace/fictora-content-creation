@@ -153,7 +153,7 @@ def pictures_waiting_for_yes(
 
 
 def cast_owing_pictures(
-    spine: Mapping[str, Any], *, episode: int
+    spine: Mapping[str, Any], *, episode: int, whole_story: bool = False
 ) -> list[tuple[str, str]]:
     """Characters whose picture must be drawn before this episode's boards.
 
@@ -168,6 +168,9 @@ def cast_owing_pictures(
         Spine JSON.
     episode
         The episode about to be boarded.
+    whole_story
+        Every owed picture, whatever its episode: what one cast enrolment
+        draws and charges for, so the plates price counts these.
 
     Returns
     -------
@@ -175,7 +178,9 @@ def cast_owing_pictures(
         ``(cast_id, name)``; empty when no picture is owed.
     """
 
-    owed = owed_for_episode(spine, episode)
+    owed = (
+        server_pictures_owed(spine) if whole_story else owed_for_episode(spine, episode)
+    )
     if owed is not None:
         return [
             (str(item["cast_id"]), str(item.get("name") or item["cast_id"]))
