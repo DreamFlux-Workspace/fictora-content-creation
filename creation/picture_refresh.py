@@ -11,7 +11,7 @@ An object picture with no record is found by its name stem and replaced once, on
 lists earlier pictures for it (``superseded_urls``); the new file is then recorded. A cast plate is
 found only through its record, which names the cast id (``owner``) it was saved for, because plate
 numbers differ from one episode to the next and a guess could put one character's picture in
-another's slot. A cast plate with no record is never refreshed (one line says how many); redrawing
+another's slot. A cast plate with no record is never refreshed (one line says how many plate slots have none); redrawing
 it or rerunning plates records it. Old entries that are only a URL string count as having no owner.
 """
 
@@ -116,6 +116,26 @@ def _plate_files(desk: Path, cast_id: str) -> list[Path]:
     ]
 
 
+def _unrecorded_plate_slots(desk: Path) -> int:
+    """How many plate slots (``plate-epNN-i`` in one folder) have an unrecorded newest file.
+
+    A file with no record cannot be tied to a character, so slots are counted, not characters. An
+    older file under a newer version of its slot never matters to a refresh and is not counted.
+    """
+
+    recorded = set(_load_raw(desk))
+    newest: dict[tuple[Path, str], tuple[int, Path]] = {}
+    for path in desk.glob("ep[0-9][0-9]/plates/plate-ep*-*-v*.*"):
+        match = re.fullmatch(r"(.+)-v(\d+)", path.stem)
+        if not path.is_file() or match is None:
+            continue
+        slot = (path.parent, match[1])
+        version = int(match[2])
+        if slot not in newest or version > newest[slot][0]:
+            newest[slot] = (version, path)
+    return sum(1 for _, path in newest.values() if _key(desk, path) not in recorded)
+
+
 def _newest(files: list[Path]) -> Path | None:
     return max(files, key=lambda p: (p.stat().st_mtime_ns, p.name), default=None)
 
@@ -217,18 +237,15 @@ def _refresh(desk: Path, spine: Mapping[str, Any], out: TextIO) -> list[Path]:
         ]
         jobs.append((str(card.get("name") or card["prop_id"]), files, asset, None))
     cast = _assets(spine, "cast_card")
-    unnoted = 0
     for row in drawn_cast_rows(dict(spine)):
         asset = cast.get(str(row["cast_id"]))
         if asset is None:
             continue
         files = _plate_files(desk, str(row["cast_id"]))
-        if not files and any(desk.glob("ep[0-9][0-9]/plates/plate-ep*-v*.*")):
-            unnoted += 1
         jobs.append(
             (str(row.get("name") or row["cast_id"]), files, asset, str(row["cast_id"]))
         )
-    if unnoted:
+    if unnoted := _unrecorded_plate_slots(desk):
         print(
             f"{unnoted} cast picture(s) have no record of where they came from; not refreshed "
             "(redraw or rerun plates to record them)",

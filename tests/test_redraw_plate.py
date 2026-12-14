@@ -310,3 +310,57 @@ def test_a_redrawn_plate_is_noted_so_the_next_refresh_downloads_nothing(
     out = io.StringIO()
     ec.run_spine_refresh(desk, out=out)
     assert "picture changed" not in out.getvalue()
+
+
+def test_redraw_plate_saves_the_newest_current_still_not_an_older_asset(
+    desk: Path, api: FakeApi, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    set_phase(desk, "wait_plates")
+    _serve_redraw(api)
+    api.spine_doc["media_assets"][:0] = [
+        {"relation_type": "cast_card", "relation_id": "cast_ren", "kind": "video", "url": "https://r2.example/ren-clip.mp4"},
+        {"relation_type": "cast_card", "relation_id": "cast_ren", "stale": True, "url": "https://r2.example/ren-stale.png"},
+    ]  # fmt: skip
+
+    def redraw(
+        _method: str, _path: str, _body: dict[str, Any] | None
+    ) -> dict[str, Any]:
+        api.spine_doc["media_assets"].append(
+            {"relation_type": "cast_card", "relation_id": "cast_ren", "url": "https://r2.example/ren-v3.png"}
+        )  # fmt: skip
+        return {"job_id": "job_cast_ren_2"}
+
+    api.routes[("POST", REGENERATE)] = redraw
+    fetched: list[str] = []
+    real = ec._orchestrate.download_to_versioned
+
+    def spy(client: Any, url: str, folder: Path, stem: str) -> Path:
+        fetched.append(url)
+        return real(client, url, folder, stem)
+
+    monkeypatch.setattr(ec._orchestrate, "download_to_versioned", spy)
+    ec.run_redraw_plate_with_note(desk, cast="Ren", note="lanky", out=io.StringIO())
+    assert fetched == ["https://r2.example/ren-v3.png"]
+
+
+def test_redraw_plate_stops_when_there_is_no_current_still_and_downloads_nothing(
+    desk: Path, api: FakeApi, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    set_phase(desk, "wait_plates")
+    _serve_redraw(api)
+    for card in api.spine_doc["cast"]:
+        if card["cast_id"] == "cast_ren":
+            card["portrait_url"] = "https://r2.example/ren-portrait.png"
+    api.spine_doc["media_assets"] = [
+        a for a in api.spine_doc["media_assets"] if a.get("relation_id") != "cast_ren"
+    ]
+    api.routes[("POST", REGENERATE)] = lambda *_: {"job_id": "job_cast_ren_2"}
+    fetched: list[str] = []
+    monkeypatch.setattr(
+        ec._orchestrate,
+        "download_to_versioned",
+        lambda client, url, folder, stem: fetched.append(url),
+    )
+    with pytest.raises(ec.CommandStopped, match="no current plate"):
+        ec.run_redraw_plate_with_note(desk, cast="Ren", note="lanky", out=io.StringIO())
+    assert fetched == []

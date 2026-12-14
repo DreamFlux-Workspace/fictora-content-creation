@@ -289,6 +289,33 @@ def test_a_cast_plate_with_no_note_is_never_guessed_in_another_episodes_slot(
     ) in out.getvalue()
 
 
+def test_the_no_record_count_counts_only_slots_whose_newest_file_is_unrecorded(
+    desk: Path, api: FakeApi, fetched: list[str]
+) -> None:
+    _two_episode_cast(api, desk)
+    api.spine_doc["cast"].append({"cast_id": "cast_mio", "name": "Mio"})
+    api.spine_doc["media_assets"].append(
+        {"relation_type": "cast_card", "relation_id": "cast_mio", "url": "https://r2.example/mio.png"}
+    )  # fmt: skip
+    stray = desk / "ep01" / "plates" / "plate-ep01-2-v1.png"
+    stray.write_bytes(png_bytes(9))
+    out = io.StringIO()
+    ec.run_spine_refresh(desk, out=out)
+    assert "1 cast picture(s) have no record" in out.getvalue()
+    old = desk / "ep01" / "plates" / "plate-ep01-3-v1.png"
+    old.write_bytes(png_bytes(8))
+    newer = desk / "ep01" / "plates" / "plate-ep01-3-v2.png"
+    newer.write_bytes(png_bytes(8))
+    record_source(desk, newer, "https://r2.example/x.png", owner="cast_mio")
+    out = io.StringIO()
+    ec.run_spine_refresh(desk, out=out)
+    assert "1 cast picture(s) have no record" in out.getvalue()
+    out = io.StringIO()
+    stray.unlink()
+    ec.run_spine_refresh(desk, out=out)
+    assert "have no record" not in out.getvalue()
+
+
 def test_two_current_assets_for_one_character_use_the_last_everywhere(
     desk: Path, api: FakeApi, fetched: list[str]
 ) -> None:

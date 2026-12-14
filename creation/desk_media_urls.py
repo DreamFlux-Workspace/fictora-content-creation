@@ -71,7 +71,11 @@ def drawn_cast_rows(spine: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def cast_plate_pairs(
-    spine: dict[str, Any], api_dir: Path, *, only: Collection[str] | None = None
+    spine: dict[str, Any],
+    api_dir: Path,
+    *,
+    only: Collection[str] | None = None,
+    fallback: bool = True,
 ) -> list[tuple[str | None, str]]:
     """Return ordered cast still URLs for plate download.
 
@@ -84,6 +88,9 @@ def cast_plate_pairs(
     only
         Cast ids to return plates for (a character a later episode brought
         in); None returns every drawn cast member's.
+    fallback
+        When False, a character with no current still gets no URL (the cast
+        row's portrait fields are not used).
 
     Returns
     -------
@@ -118,6 +125,8 @@ def cast_plate_pairs(
         cast_id = str(row["cast_id"])
         if cast_id in by_cast:
             urls.append((cast_id, by_cast[cast_id]))
+            continue
+        if not fallback:
             continue
         for key in (
             "portrait_url",

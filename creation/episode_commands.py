@@ -86,7 +86,7 @@ from creation.cli_text import TextArgError, text_or_file
 from creation.new_cast import new_cast_notice, newcomers_owing_pictures
 
 from creation.story_objects import new_objects, new_objects_notice, suggested_objects
-from creation.desk_media_urls import drawn_cast_rows
+from creation.desk_media_urls import cast_plate_pairs, drawn_cast_rows
 from creation.post.desk import name_matches
 from creation.film_spend import cost_lines, read_kit_spend
 from creation.harness import stages_gated as stages
@@ -7111,12 +7111,10 @@ def run_redraw_plate_with_note(
         _save_desk_json(desk, f"plate-redraw-{cast_id}-terminal", terminal)
         spine = run.spine(state.spine_id or "")
         save_spine_snapshot(desk, ep, spine)
-        url = next(
-            (str(a["url"]) for a in spine.get("media_assets") or []
-             if isinstance(a, Mapping) and a.get("relation_type") == "cast_card" and a.get("relation_id") == cast_id
-             and not a.get("stale") and a.get("url")),
-            "",
-        )  # fmt: skip
+        pairs = cast_plate_pairs(
+            spine, desk / f"ep{ep:02d}" / "api", only={cast_id}, fallback=False
+        )
+        url = pairs[-1][1] if pairs else ""
         if not url:
             raise CommandStopped(
                 f"the redraw completed but the spine has no current plate for {name}"
