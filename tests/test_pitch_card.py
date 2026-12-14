@@ -133,7 +133,9 @@ def _desk_spine(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_every_kit_request_announces_it_shows_the_pitch_card() -> None:
     """So the server holds paid drawing and filming until the card's yes, as for the app."""
 
-    assert api_headers("t", "s")[CLIENT_CAPABILITIES_HEADER] == "pitch-card-1"
+    capabilities = api_headers("t", "s")[CLIENT_CAPABILITIES_HEADER].split(",")
+
+    assert "pitch-card-1" in capabilities
 
 
 def test_the_card_prints_shots_lines_faces_and_world_rules() -> None:

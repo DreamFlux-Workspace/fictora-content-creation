@@ -9,6 +9,7 @@ import pytest
 from fake_api import FakeApi
 
 from creation.cli_produce import main
+from creation.harness.http_util import CLIENT_CAPABILITIES_HEADER, api_headers
 
 ROUTE = "/v1/spines/sp1/episodes/episode_01/music-feeling"
 
@@ -158,3 +159,198 @@ def test_an_older_server_is_skipped_quietly(
 
     assert _posts(api) == []
     assert "doesn't ask about music yet" in capsys.readouterr().out
+
+
+def _hw_view(
+    version: str = "v1", answer: dict[str, Any] | None = None, answerable: bool = True
+) -> dict[str, Any]:
+    view = _view(version, answer)
+    view["options"] = [
+        {"kind": "native", "label": "Its own music", "description": "Made by the video model inside each take"},
+        *view["options"][:2],
+        {"kind": "no_music", "label": "No music"},
+        {"kind": "own_words", "label": "Something else…"},
+    ]  # fmt: skip
+    view["answerable"] = answerable
+    return view
+
+
+def test_the_kit_announces_the_video_model_music_capability_on_every_call() -> None:
+    sent = api_headers("t", "s")[CLIENT_CAPABILITIES_HEADER].split(",")
+
+    assert "video-model-music-1" in sent
+    assert "pitch-card-1" in sent
+
+
+def test_five_options_are_numbered_in_the_servers_order(
+    desk: Path, api: FakeApi, capsys: pytest.CaptureFixture[str]
+) -> None:
+    api.routes[("GET", ROUTE)] = _hw_view(answer={"kind": "native"})
+
+    assert _run(desk) == 0
+
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[1:7] == [
+        "  1. Its own music: Made by the video model inside each take",
+        "  2. Cold and tense: Low strings under the stand-off.",
+        "  3. Quietly sad: A lone piano as she leaves.",
+        "  4. No music",
+        "  5. Something else…",
+        "Answer: Its own music.",
+    ]
+    assert "1|2|3|4, or" in lines[7]
+    assert lines[7].endswith('5 "your own words".')
+    assert _posts(api) == []
+
+
+@pytest.mark.parametrize(
+    ("args", "answer"),
+    [
+        (("1",), {"kind": "native"}),
+        (("2",), {"kind": "suggested", "index": 0}),
+        (("3",), {"kind": "suggested", "index": 1}),
+        (("4",), {"kind": "no_music"}),
+        (("5", " calm "), {"kind": "own_words", "text": "calm"}),
+    ],
+)
+def test_each_of_five_answers_sends_its_kind(
+    desk: Path, api: FakeApi, args: tuple[str, ...], answer: dict[str, Any]
+) -> None:
+    api.routes[("GET", ROUTE)] = _hw_view()
+    api.routes[("POST", ROUTE)] = (200, _hw_view(answer=answer))
+
+    assert _run(desk, *args) == 0
+
+    assert _posts(api) == [{"spine_version": "v1", "answer": answer}]
+
+
+def test_a_number_outside_the_list_is_refused_plainly(
+    desk: Path, api: FakeApi, capsys: pytest.CaptureFixture[str]
+) -> None:
+    api.routes[("GET", ROUTE)] = _view()
+
+    assert _run(desk, "5") == 2
+
+    assert _posts(api) == []
+    assert "pick 1 to 4" in capsys.readouterr().out
+
+
+def test_four_options_still_number_one_to_four_with_own_words_last(
+    desk: Path, api: FakeApi, capsys: pytest.CaptureFixture[str]
+) -> None:
+    api.routes[("GET", ROUTE)] = _view()
+
+    assert _run(desk) == 0
+
+    out = capsys.readouterr().out
+    assert "  4. Something else…" in out
+    assert "5." not in out
+    assert "music-feeling --desk" in out
+    assert "1|2|3, or" in out
+
+
+def test_an_answer_that_is_not_answerable_prints_decided_and_sends_nothing(
+    desk: Path, api: FakeApi, capsys: pytest.CaptureFixture[str]
+) -> None:
+    api.routes[("GET", ROUTE)] = _hw_view(answer={"kind": "native"}, answerable=False)
+
+    assert _run(desk) == 0
+    shown = capsys.readouterr().out
+    assert "The music for this episode is already decided." in shown
+    assert "To answer" not in shown
+
+    assert _run(desk, "4") == 2
+    assert "already decided" in capsys.readouterr().out
+    assert _posts(api) == []
+
+
+def test_a_locked_answer_from_the_server_says_it_is_decided(
+    desk: Path, api: FakeApi, capsys: pytest.CaptureFixture[str]
+) -> None:
+    api.routes[("GET", ROUTE)] = _hw_view()
+    api.routes[("POST", ROUTE)] = (409, {"error": {"code": "film_ask_locked"}})
+
+    assert _run(desk, "4") == 2
+
+    assert len(_posts(api)) == 1
+    assert "The music for this episode is already decided." in capsys.readouterr().out
+
+
+def _reordered_view(version: str) -> dict[str, Any]:
+    view = _view(version)
+    view["options"] = [view["options"][3], view["options"][2], *view["options"][:2]]
+    return view
+
+
+def test_a_conflict_resends_the_same_kind_even_when_the_list_was_reordered(
+    desk: Path, api: FakeApi
+) -> None:
+    reads = iter([_view("v1"), _reordered_view("v2")])
+    api.routes[("GET", ROUTE)] = lambda *_: next(reads)
+    answers = iter(
+        [
+            (409, {"error": {"code": "spine_version_conflict"}}),
+            (200, _view("v3", answer={"kind": "suggested", "index": 1})),
+        ]
+    )
+    api.routes[("POST", ROUTE)] = lambda *_: next(answers)
+
+    assert _run(desk, "2") == 0
+
+    assert [b["answer"] for b in _posts(api)] == [
+        {"kind": "suggested", "index": 1},
+        {"kind": "suggested", "index": 1},
+    ]
+
+
+def test_a_conflict_with_the_picked_kind_gone_sends_nothing_more(
+    desk: Path, api: FakeApi, capsys: pytest.CaptureFixture[str]
+) -> None:
+    gone = _view("v2")
+    gone["options"] = [o for o in gone["options"] if o["kind"] != "no_music"]
+    reads = iter([_view("v1"), gone])
+    api.routes[("GET", ROUTE)] = lambda *_: next(reads)
+    api.routes[("POST", ROUTE)] = (409, {"error": {"code": "spine_version_conflict"}})
+
+    assert _run(desk, "3") == 2
+
+    assert len(_posts(api)) == 1
+    assert "no longer offered" in capsys.readouterr().out
+
+
+def test_a_list_without_own_words_describes_no_option_as_taking_words(
+    desk: Path, api: FakeApi, capsys: pytest.CaptureFixture[str]
+) -> None:
+    view = _view()
+    view["options"] = view["options"][:3]
+    api.routes[("GET", ROUTE)] = view
+
+    assert _run(desk) == 0
+    shown = capsys.readouterr().out
+    assert "1|2|3." in shown
+    assert "your own words" not in shown
+
+    assert _run(desk, "1", "some words") == 2
+    assert "no option that takes your own words" in capsys.readouterr().out
+    assert _posts(api) == []
+
+
+def test_own_words_survive_a_conflict_and_a_reordered_list(
+    desk: Path, api: FakeApi
+) -> None:
+    reads = iter([_view("v1"), _reordered_view("v2")])
+    api.routes[("GET", ROUTE)] = lambda *_: next(reads)
+    answers = iter(
+        [
+            (409, {"error": {"code": "spine_version_conflict"}}),
+            (200, _view("v3", answer={"kind": "own_words", "text": "calm"})),
+        ]
+    )
+    api.routes[("POST", ROUTE)] = lambda *_: next(answers)
+
+    assert _run(desk, "4", "calm") == 0
+
+    assert [b["answer"] for b in _posts(api)] == [
+        {"kind": "own_words", "text": "calm"}
+    ] * 2
+    assert [b["spine_version"] for b in _posts(api)] == ["v1", "v2"]

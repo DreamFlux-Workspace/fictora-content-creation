@@ -141,8 +141,7 @@ def format_wait_steps(payload: dict[str, Any]) -> str | None:
 
 #: The request header a client announces what it can show in (fictora-drama ``drama_pitch_gate``).
 CLIENT_CAPABILITIES_HEADER = "X-Drama-Client-Capabilities"
-#: What the kit announces: it shows the server's pitch card.
-CLIENT_CAPABILITIES = "pitch-card-1"
+CLIENT_CAPABILITIES = "pitch-card-1,video-model-music-1"
 
 
 def api_headers(
