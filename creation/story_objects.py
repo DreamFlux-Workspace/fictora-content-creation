@@ -335,10 +335,14 @@ def server_objects_owed(run: Any, spine_id: str) -> tuple[int, float] | None:
     Raises
     ------
     ObjectPriceUnreadable
-        Any other status (a 5xx, 401, 403): the server may be pricing higher than the kit knows.
+        Any other status (a 5xx that stays after one more ask, 401, 403): the server may be
+        pricing higher than the kit knows.
     """
 
-    status, report = run.get_optional(f"/v1/spines/{spine_id}/story-objects/missing")
+    path = f"/v1/spines/{spine_id}/story-objects/missing"
+    status, report = run.get_optional(path)
+    if status == 500:
+        status, report = run.get_optional(path)
     if status in (404, 405):
         return None
     if status != 200:

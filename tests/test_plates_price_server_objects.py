@@ -8,6 +8,7 @@ below the kit's own count.
 
 from __future__ import annotations
 
+import io
 from pathlib import Path
 from typing import Any
 
@@ -15,7 +16,7 @@ import pytest
 
 from conftest import set_phase
 from creation import orchestrate
-from creation.ops.floor import take_job_booked
+from creation.ops.floor import record_spend, take_job_booked
 from creation.ops.state import load_series
 from creation.production_state import load_production
 from fake_api import FakeApi
@@ -186,7 +187,7 @@ def test_the_ledger_books_the_confirmed_server_object_price_once(
 ) -> None:
     log = _confirm_with_after(desk, api, {"pictures_owed": 0, "draw_cost_usd": 0.0})
 
-    line = log["object pictures (server price)"]
+    line = log["object pictures x1 of 1 (server price, pro rata)"]
     assert line.usd == pytest.approx(0.30)
     assert line.job_id == "job_cast"
     assert take_job_booked(desk, "job_cast")
@@ -197,7 +198,7 @@ def test_no_object_line_is_booked_when_the_owed_count_did_not_drop(
 ) -> None:
     log = _confirm_with_after(desk, api, {"pictures_owed": 1, "draw_cost_usd": 0.30})
 
-    assert "object pictures (server price)" not in log
+    assert not [unit for unit in log if unit.startswith("object pictures")]
     notes = "\n".join(p.read_text() for p in desk.glob("ep01/run-notes.md"))
     assert "no object line was booked" in notes
 
@@ -210,3 +211,143 @@ def test_an_unreadable_recount_books_the_confirmed_price_as_unverified(
     assert log["object pictures (server price)"].usd == pytest.approx(0.30)
     notes = "\n".join(p.read_text() for p in desk.glob("ep01/run-notes.md"))
     assert "unverified" in notes
+
+
+def test_a_partial_draw_books_the_drawn_share_of_the_price(
+    desk: Path, api: FakeApi
+) -> None:
+    _plates_price(desk, api, [KEPT], {"pictures_owed": 3, "draw_cost_usd": 0.90})
+
+    def enrol(_m: str, _p: str, _body: dict[str, Any] | None) -> dict[str, Any]:
+        api.routes[("GET", MISSING)] = {"pictures_owed": 1, "draw_cost_usd": 0.30}
+        return {"job_id": "job_cast"}
+
+    api.routes[("POST", "/v1/spines/sp1/cast/enrol")] = enrol
+    api.jobs["job_cast"] = {"status": "completed"}
+    orchestrate.run_step(desk, confirm_spend=True)
+    log = {e.unit: e for e in load_series(desk).spend_log}
+
+    line = log["object pictures x2 of 3 (server price, pro rata)"]
+    assert line.usd == pytest.approx(0.60)
+    assert line.job_id == "job_cast"
+
+
+def _count_price_reads(api: FakeApi) -> list[str]:
+    reads: list[str] = []
+    inner = api.get_optional
+
+    def counting(path: str) -> tuple[int, Any]:
+        if path == MISSING:
+            reads.append(path)
+        return inner(path)
+
+    api.get_optional = counting  # type: ignore[method-assign]
+    return reads
+
+
+def test_a_legacy_desk_never_reads_the_object_price(desk: Path, api: FakeApi) -> None:
+    from creation.rules_epoch import run_rules_epoch
+
+    run_rules_epoch(desk, set_to="legacy", out=io.StringIO())
+    api.spine_doc["props"] = [KEPT]
+    set_phase(desk, "ready_cast_enrol")
+    api.routes[("GET", MISSING)] = (500, {"error": {"code": "x"}})
+    reads = _count_price_reads(api)
+    api.routes[("POST", "/v1/spines/sp1/cast/enrol")] = {"job_id": "job_cast"}
+    api.jobs["job_cast"] = {"status": "completed"}
+
+    orchestrate.run_step(desk)
+
+    assert reads == []
+    assert api.posted("/v1/spines/sp1/cast/enrol")
+
+
+def test_one_500_then_a_200_is_priced(desk: Path, api: FakeApi) -> None:
+    api.spine_doc["props"] = [KEPT]
+    set_phase(desk, "ready_cast_enrol")
+    answers = iter([(500, {"error": {"code": "x"}})])
+
+    def route(_m: str, _p: str, _b: dict[str, Any] | None) -> Any:
+        return next(answers, (200, {"pictures_owed": 1, "draw_cost_usd": 0.30}))
+
+    api.routes[("GET", MISSING)] = route
+    inner = api.get_optional
+    api.get_optional = lambda path: (  # type: ignore[method-assign]
+        (lambda r: r if isinstance(r, tuple) else (200, r))(inner(path))
+    )
+
+    result = orchestrate.run_step(desk)
+
+    assert "1 object picture(s)" in result.message
+
+
+def test_two_500s_stop_the_show(desk: Path, api: FakeApi) -> None:
+    api.spine_doc["props"] = [KEPT]
+    set_phase(desk, "ready_cast_enrol")
+    api.routes[("GET", MISSING)] = (500, {"error": {"code": "x"}})
+    reads = _count_price_reads(api)
+
+    with pytest.raises(RuntimeError, match=r"HTTP 500\); nothing was sent"):
+        orchestrate.run_step(desk)
+
+    assert len(reads) == 2
+
+
+def test_a_server_count_that_rose_falls_back_to_the_kits_own_drop(
+    desk: Path, api: FakeApi
+) -> None:
+    _plates_price(desk, api, [KEPT], {"pictures_owed": 1, "draw_cost_usd": 0.30})
+
+    def enrol(_m: str, _p: str, _body: dict[str, Any] | None) -> dict[str, Any]:
+        api.spine_doc["media_assets"] = [
+            {
+                "relation_type": "prop",
+                "relation_id": "prop_lamp",
+                "kind": "still",
+                "url": "https://example.invalid/lamp.png",
+            }
+        ]
+        api.routes[("GET", MISSING)] = {"pictures_owed": 2, "draw_cost_usd": 0.60}
+        return {"job_id": "job_cast"}
+
+    api.routes[("POST", "/v1/spines/sp1/cast/enrol")] = enrol
+    api.jobs["job_cast"] = {"status": "completed"}
+    orchestrate.run_step(desk, confirm_spend=True)
+    log = {e.unit: e for e in load_series(desk).spend_log}
+
+    line = log["object pictures x1 of 1 (server price, pro rata)"]
+    assert line.usd == pytest.approx(0.30)
+
+
+def test_a_rising_count_with_no_kit_drop_books_nothing_and_says_so(
+    desk: Path, api: FakeApi
+) -> None:
+    log = _confirm_with_after(desk, api, {"pictures_owed": 2, "draw_cost_usd": 0.60})
+
+    assert not [unit for unit in log if unit.startswith("object pictures")]
+    notes = "\n".join(p.read_text() for p in desk.glob("ep01/run-notes.md"))
+    assert "may have risen during the job" in notes
+
+
+def test_a_legacy_desk_books_the_flat_plates_line(desk: Path, api: FakeApi) -> None:
+    from creation.rules_epoch import run_rules_epoch
+
+    run_rules_epoch(desk, set_to="legacy", out=io.StringIO())
+    set_phase(desk, "ready_cast_enrol")
+    api.routes[("POST", "/v1/spines/sp1/cast/enrol")] = {"job_id": "job_cast"}
+    api.jobs["job_cast"] = {"status": "completed"}
+    orchestrate.run_step(desk)
+
+    units = [e.unit for e in load_series(desk).spend_log]
+    assert units
+    assert all(u.startswith("plates x") for u in units)
+
+
+def test_a_plates_job_collected_again_is_not_booked_again(
+    desk: Path, api: FakeApi
+) -> None:
+    record_spend(desk, episode=1, usd=0.30, unit="plates x1", job_id="job_cast")
+
+    _confirm_with_after(desk, api, {"pictures_owed": 0, "draw_cost_usd": 0.0})
+
+    assert [e.unit for e in load_series(desk).spend_log] == ["plates x1"]
