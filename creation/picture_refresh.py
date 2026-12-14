@@ -6,9 +6,13 @@ saved copy is noted in ``api/picture-sources.json`` (a cache index, safe to dele
 it just saves nothing extra). A changed URL saves the new picture as the next ``-vK`` file and
 leaves every older file alone.
 
-A desk saved before this record existed has no URL for its files, so it is never mass-downloaded:
-such a file is replaced only when the server lists earlier pictures for that object
-(``superseded_urls``), once, and the new file is then recorded.
+A desk saved before this record existed has no URL for its files, so it is never mass-downloaded.
+An object picture with no record is found by its name stem and replaced once, only when the server
+lists earlier pictures for it (``superseded_urls``); the new file is then recorded. A cast plate is
+found only through its record, which names the cast id (``owner``) it was saved for, because plate
+numbers differ from one episode to the next and a guess could put one character's picture in
+another's slot. A cast plate with no record is never refreshed (one line says how many); redrawing
+it or rerunning plates records it. Old entries that are only a URL string count as having no owner.
 """
 
 from __future__ import annotations
@@ -102,32 +106,13 @@ def record_source(
         )
 
 
-def _plate_files(desk: Path, cast_id: str, index: int) -> list[Path]:
-    """The desk's plates of one character: the files noted for that id; else, for a desk with no note, the
-    files of the first plates folder under the full-cast number it was drawn with. Never another episode's slot."""
+def _plate_files(desk: Path, cast_id: str) -> list[Path]:
+    """The desk's plates noted as this character's; a plate with no note is never matched to anyone."""
 
-    rows = _load_raw(desk)
-    noted = [
-        path
-        for key, row in rows.items()
-        if row.get("owner") == cast_id and (path := desk / key).is_file()
-    ]
-    if noted:
-        return noted
-    home = next(
-        (
-            folder
-            for folder in sorted(desk.glob("ep[0-9][0-9]/plates"))
-            if any(folder.glob("plate-ep*-v*.png"))
-        ),
-        None,
-    )
-    if home is None:
-        return []
     return [
         path
-        for path in home.glob(f"plate-ep[0-9][0-9]-{index}-v*.*")
-        if path.is_file() and _key(desk, path) not in rows
+        for key, row in _load_raw(desk).items()
+        if row.get("owner") == cast_id and (path := desk / key).is_file()
     ]
 
 
@@ -232,13 +217,22 @@ def _refresh(desk: Path, spine: Mapping[str, Any], out: TextIO) -> list[Path]:
         ]
         jobs.append((str(card.get("name") or card["prop_id"]), files, asset, None))
     cast = _assets(spine, "cast_card")
-    for index, row in enumerate(drawn_cast_rows(dict(spine)), start=1):
+    unnoted = 0
+    for row in drawn_cast_rows(dict(spine)):
         asset = cast.get(str(row["cast_id"]))
         if asset is None:
             continue
-        files = _plate_files(desk, str(row["cast_id"]), index)
+        files = _plate_files(desk, str(row["cast_id"]))
+        if not files and any(desk.glob("ep[0-9][0-9]/plates/plate-ep*-v*.*")):
+            unnoted += 1
         jobs.append(
             (str(row.get("name") or row["cast_id"]), files, asset, str(row["cast_id"]))
+        )
+    if unnoted:
+        print(
+            f"{unnoted} cast picture(s) have no record of where they came from; not refreshed "
+            "(redraw or rerun plates to record them)",
+            file=out,
         )
     saved: list[Path] = []
     fetch: httpx.Client | None = None

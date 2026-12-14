@@ -279,15 +279,20 @@ def test_a_cast_plate_with_no_note_is_never_guessed_in_another_episodes_slot(
     _url_of(api, "cast_ren", "https://r2.example/cy-new.png")
     api.spine_doc["media_assets"][1]["superseded_urls"] = ["https://r2.example/cy.png"]
 
-    ec.run_spine_refresh(desk, out=io.StringIO())
+    out = io.StringIO()
+    ec.run_spine_refresh(desk, out=out)
 
-    assert fetched == [], "Cy's file is in ep02, not the first plates folder: skipped"
+    assert fetched == [], "a plate with no record is never matched to anyone"
+    assert (
+        "2 cast picture(s) have no record of where they came from; not refreshed "
+        "(redraw or rerun plates to record them)"
+    ) in out.getvalue()
 
 
 def test_two_current_assets_for_one_character_use_the_last_everywhere(
     desk: Path, api: FakeApi, fetched: list[str]
 ) -> None:
-    from creation.desk_media_urls import cast_plate_urls
+    from creation.desk_media_urls import cast_plate_pairs
 
     _two_episode_cast(api, desk)
     api.spine_doc["media_assets"].insert(
@@ -297,7 +302,7 @@ def test_two_current_assets_for_one_character_use_the_last_everywhere(
     _url_of(api, "cast_hana", "https://r2.example/ann.png")
     api.spine_doc["media_assets"][0]["url"] = "https://r2.example/ann-first.png"
 
-    assert cast_plate_urls(api.spine_doc, desk / "ep01" / "api")[0] == (
+    assert cast_plate_pairs(api.spine_doc, desk / "ep01" / "api")[0][1] == (
         "https://r2.example/ann.png"
     )
     ec.run_spine_refresh(desk, out=io.StringIO())

@@ -104,7 +104,11 @@ def cast_plate_pairs(
     assets = [row for row in (spine.get("media_assets") or []) if isinstance(row, dict)]
     by_cast: dict[str, str] = {}
     for asset in assets:
-        if asset.get("relation_type") != "cast_card" or asset.get("stale"):
+        if (
+            asset.get("relation_type") != "cast_card"
+            or asset.get("kind", "still") != "still"
+            or asset.get("stale")
+        ):
             continue
         url = asset.get("url")
         relation_id = asset.get("relation_id")
@@ -135,14 +139,6 @@ def cast_plate_pairs(
         if isinstance(row, dict) and row.get("image_url"):
             urls.append((None, str(row["image_url"])))
     return urls
-
-
-def cast_plate_urls(
-    spine: dict[str, Any], api_dir: Path, *, only: Collection[str] | None = None
-) -> list[str]:
-    """Return ordered cast still URLs for plate download (:func:`cast_plate_pairs` without the ids)."""
-
-    return [url for _, url in cast_plate_pairs(spine, api_dir, only=only)]
 
 
 def board_urls_for_episode(

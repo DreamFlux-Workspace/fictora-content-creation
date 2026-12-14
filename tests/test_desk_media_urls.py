@@ -7,13 +7,13 @@ from pathlib import Path
 
 from creation.desk_media_urls import (
     board_urls_for_episode,
-    cast_plate_urls,
+    cast_plate_pairs,
     drawn_cast_rows,
 )
 from creation.prices import H3_MAX_R2V_ENDPOINT, reference_images_ceiling
 
 
-def test_cast_plate_urls_from_terminal_when_spine_bare(tmp_path: Path) -> None:
+def test_cast_plate_pairs_from_terminal_when_spine_bare(tmp_path: Path) -> None:
     api_dir = tmp_path / "api"
     api_dir.mkdir()
     terminal = {
@@ -28,10 +28,13 @@ def test_cast_plate_urls_from_terminal_when_spine_bare(tmp_path: Path) -> None:
         json.dumps(terminal), encoding="utf-8"
     )
     spine = {"cast": [{"cast_id": "cast_a"}, {"cast_id": "cast_b"}]}
-    assert cast_plate_urls(spine, api_dir) == ["https://x/a.png", "https://x/b.png"]
+    assert cast_plate_pairs(spine, api_dir) == [
+        (None, "https://x/a.png"),
+        (None, "https://x/b.png"),
+    ]
 
 
-def test_cast_plate_urls_prefers_media_assets() -> None:
+def test_cast_plate_pairs_prefers_media_assets() -> None:
     spine = {
         "cast": [{"cast_id": "cast_a"}, {"cast_id": "cast_b"}],
         "media_assets": [
@@ -49,9 +52,9 @@ def test_cast_plate_urls_prefers_media_assets() -> None:
             },
         ],
     }
-    assert cast_plate_urls(spine, Path("/nonexistent")) == [
-        "https://x/a.png",
-        "https://x/b.png",
+    assert cast_plate_pairs(spine, Path("/nonexistent")) == [
+        ("cast_a", "https://x/a.png"),
+        ("cast_b", "https://x/b.png"),
     ]
 
 
@@ -73,7 +76,7 @@ def test_board_urls_from_terminal(tmp_path: Path) -> None:
     assert board_urls_for_episode(spine, api_dir, ordinal=1) == ["https://x/b1.png"]
 
 
-def test_cast_plate_urls_skip_a_voice_only_leftover_plate() -> None:
+def test_cast_plate_pairs_skip_a_voice_only_leftover_plate() -> None:
     """A voice-only character (server ``voice_only: true``) never reaches ``plates/``,
     even when a plate from before fictora-drama #453 is still on the spine."""
 
@@ -94,7 +97,9 @@ def test_cast_plate_urls_skip_a_voice_only_leftover_plate() -> None:
             },
         ],
     }
-    assert cast_plate_urls(spine, Path("/nonexistent")) == ["https://x/a.png"]
+    assert cast_plate_pairs(spine, Path("/nonexistent")) == [
+        ("cast_a", "https://x/a.png")
+    ]
 
 
 def test_drawn_cast_rows_drive_the_reference_image_estimate() -> None:
