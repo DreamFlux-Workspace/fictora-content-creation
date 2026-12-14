@@ -177,7 +177,9 @@ def test_the_server_answer_and_why(model_show: FakeApi) -> None:
     )
 
 
-def test_a_happywan_show_names_the_kept_voices_its_next_take_sends(model_show: FakeApi) -> None:
+def test_a_happywan_show_names_the_kept_voices_its_next_take_sends(
+    model_show: FakeApi,
+) -> None:
     plain = model_show.routes[("GET", ROUTE)]
     model_show.routes[("GET", ROUTE)] = lambda *a: {
         **plain(*a),
@@ -201,8 +203,13 @@ def test_a_happywan_show_names_the_kept_voices_its_next_take_sends(model_show: F
     )
 
 
-def test_without_kept_voices_the_gate_says_what_it_always_said(model_show: FakeApi) -> None:
-    assert show_voices(model_show, model_show.spine_doc).gate_skipped() == MODEL_GATE_SKIPPED
+def test_without_kept_voices_the_gate_says_what_it_always_said(
+    model_show: FakeApi,
+) -> None:
+    assert (
+        show_voices(model_show, model_show.spine_doc).gate_skipped()
+        == MODEL_GATE_SKIPPED
+    )
 
 
 def test_an_older_server_reads_as_locked_and_says_so(api: FakeApi) -> None:
