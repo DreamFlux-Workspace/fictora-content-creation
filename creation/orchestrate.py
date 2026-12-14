@@ -3346,7 +3346,7 @@ def boards_held_for_pictures(
             "then the human approves it with `fictora-produce approve --gate plates`.",
             (),
         )
-    waiting = pictures_waiting_for_yes(spine)
+    waiting = pictures_waiting_for_yes(spine, episode=episode)
     if waiting:
         names = ", ".join(name for _, name in waiting)
         return StepResult(

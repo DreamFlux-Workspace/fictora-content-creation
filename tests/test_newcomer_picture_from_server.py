@@ -18,6 +18,7 @@ from creation import episode_commands as ec
 from creation import orchestrate
 from creation.new_cast import (
     cast_owing_pictures,
+    owed_for_episode,
     newcomers_owing_pictures,
     pictures_waiting_for_yes,
 )
@@ -37,6 +38,10 @@ def _owed(*items: tuple[str, str, int, str]) -> list[dict[str, Any]]:
         }
         for cast_id, name, intro, reason in items
     ]
+
+
+def _first_at(owed: list[dict[str, Any]], ordinal: int) -> list[dict[str, Any]]:
+    return [{**item, "first_episode_ordinal": ordinal} for item in owed]
 
 
 def _joined_outside_author(spine: dict[str, Any]) -> dict[str, Any]:
@@ -61,7 +66,7 @@ def test_the_servers_list_wins_over_the_kits_own_read() -> None:
     }
 
     assert cast_owing_pictures(spine, episode=2) == [("cast_kai", "Kai")]
-    assert pictures_waiting_for_yes(spine) == [("cast_mia", "Mia")]
+    assert pictures_waiting_for_yes(spine, episode=2) == [("cast_mia", "Mia")]
     spine["cast_pictures_owed"] = []
     assert cast_owing_pictures(spine, episode=2) == []
 
@@ -149,3 +154,44 @@ def test_an_older_server_without_the_field_keeps_the_kits_own_read(
 
     assert "Stopped before the boards" not in result.message
     assert "Nothing drawn yet" in result.message
+
+
+def test_a_later_episodes_newcomer_does_not_hold_this_episodes_boards(
+    desk: Path, api: FakeApi
+) -> None:
+    for reason in ("plate_missing", "never_approved"):
+        api.spine_doc["cast_pictures_owed"] = _first_at(
+            _owed(("cast_yui", "Yui", 7, reason)), 7
+        )
+        set_phase(desk, "ready_boards_enrol")
+
+        result = orchestrate.run_step(desk)
+
+        assert "Stopped before the boards" not in result.message
+        assert load_production(desk).phase != "ready_cast_enrol"
+
+
+def test_this_episodes_newcomer_holds_its_boards(desk: Path, api: FakeApi) -> None:
+    api.spine_doc["cast_pictures_owed"] = _first_at(
+        _owed(("cast_kai", "Kai", 1, "plate_missing")), 1
+    )
+    set_phase(desk, "ready_boards_enrol")
+
+    result = orchestrate.run_step(desk)
+
+    assert "The server says Kai need a picture first" in result.message
+
+
+def test_the_episode_filter_keeps_an_entry_without_first_episode_ordinal() -> None:
+    spine = {
+        "cast_pictures_owed": [
+            *_first_at(_owed(("cast_yui", "Yui", 7, "plate_missing")), 7),
+            *_owed(("cast_kai", "Kai", 2, "never_approved")),
+        ]
+    }
+
+    assert [i["cast_id"] for i in owed_for_episode(spine, 2) or []] == ["cast_kai"]
+    assert cast_owing_pictures(spine, episode=2) == []
+    assert pictures_waiting_for_yes(spine, episode=2) == [("cast_kai", "Kai")]
+    assert cast_owing_pictures(spine, episode=7) == [("cast_yui", "Yui")]
+    assert owed_for_episode({}, 2) is None
