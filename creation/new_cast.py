@@ -96,13 +96,48 @@ def server_pictures_owed(
     return [item for item in owed if isinstance(item, Mapping) and item.get("cast_id")]
 
 
-def pictures_waiting_for_yes(spine: Mapping[str, Any]) -> list[tuple[str, str]]:
-    """Characters the server says are drawn and only wait for the plates yes before boards.
+def owed_for_episode(
+    spine: Mapping[str, Any], episode: int
+) -> list[Mapping[str, Any]] | None:
+    """The server's owed pictures that gate ``episode``, or ``None`` from an older server.
+
+    fictora-drama gates a character's portrait only on boards of episodes from
+    their ``first_episode_ordinal`` on, so a later episode's newcomer never holds
+    this one. An entry without the field (an older server) still counts.
 
     Parameters
     ----------
     spine
         Spine JSON.
+    episode
+        The episode about to be boarded or filmed.
+
+    Returns
+    -------
+    list[Mapping[str, Any]] | None
+        The entries of :func:`server_pictures_owed` with
+        ``first_episode_ordinal <= episode`` (or no such field).
+    """
+
+    owed = server_pictures_owed(spine)
+    if owed is None:
+        return None
+    return [
+        item for item in owed if int(item.get("first_episode_ordinal") or 0) <= episode
+    ]
+
+
+def pictures_waiting_for_yes(
+    spine: Mapping[str, Any], *, episode: int
+) -> list[tuple[str, str]]:
+    """Characters the server says are drawn and only wait for the plates yes before this episode's boards.
+
+    Parameters
+    ----------
+    spine
+        Spine JSON.
+    episode
+        The episode about to be boarded.
 
     Returns
     -------
@@ -112,13 +147,13 @@ def pictures_waiting_for_yes(spine: Mapping[str, Any]) -> list[tuple[str, str]]:
 
     return [
         (str(item["cast_id"]), str(item.get("name") or item["cast_id"]))
-        for item in server_pictures_owed(spine) or []
+        for item in owed_for_episode(spine, episode) or []
         if item.get("reason") not in _TO_DRAW
     ]
 
 
 def cast_owing_pictures(
-    spine: Mapping[str, Any], *, episode: int
+    spine: Mapping[str, Any], *, episode: int, whole_story: bool = False
 ) -> list[tuple[str, str]]:
     """Characters whose picture must be drawn before this episode's boards.
 
@@ -133,6 +168,9 @@ def cast_owing_pictures(
         Spine JSON.
     episode
         The episode about to be boarded.
+    whole_story
+        Every owed picture, whatever its episode: what one cast enrolment
+        draws and charges for, so the plates price counts these.
 
     Returns
     -------
@@ -140,7 +178,9 @@ def cast_owing_pictures(
         ``(cast_id, name)``; empty when no picture is owed.
     """
 
-    owed = server_pictures_owed(spine)
+    owed = (
+        server_pictures_owed(spine) if whole_story else owed_for_episode(spine, episode)
+    )
     if owed is not None:
         return [
             (str(item["cast_id"]), str(item.get("name") or item["cast_id"]))
@@ -311,6 +351,7 @@ def cast_stop_message(
 __all__ = [
     "cast_owing_pictures",
     "cast_stop_message",
+    "owed_for_episode",
     "pictures_waiting_for_yes",
     "server_pictures_owed",
     "cast_without_pictures",

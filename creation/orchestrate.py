@@ -2122,7 +2122,10 @@ def run_step(
             owing: set[str] | None = None
             if ep >= 2:
                 owing = {
-                    cast_id for cast_id, _ in cast_owing_pictures(spine_now, episode=ep)
+                    cast_id
+                    for cast_id, _ in cast_owing_pictures(
+                        spine_now, episode=ep, whole_story=True
+                    )
                 }
             # Story objects owed a picture (fictora-drama story_props) are drawn by the
             # same step, one still each, never per take.
@@ -3346,7 +3349,7 @@ def boards_held_for_pictures(
             "then the human approves it with `fictora-produce approve --gate plates`.",
             (),
         )
-    waiting = pictures_waiting_for_yes(spine)
+    waiting = pictures_waiting_for_yes(spine, episode=episode)
     if waiting:
         names = ", ".join(name for _, name in waiting)
         return StepResult(
