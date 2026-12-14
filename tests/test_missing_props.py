@@ -332,6 +332,7 @@ def _owed_story(api: FakeApi, *, cost: Any = 0.3) -> dict[str, int]:
                     "relation_id": pid,
                     "kind": "still",
                     "url": f"https://r2.example/{pid}.png",
+                    "source_job_id": f"job_prop_{pid}_{count['enrol']}",
                     "stale": False,
                     "review_state": "pending",
                 }
@@ -612,6 +613,7 @@ def test_a_run_cut_off_mid_job_picks_up_the_same_job_after_the_owed_set_shrank(
                 "relation_id": "prop_umbrella",
                 "kind": "still",
                 "url": "https://r2.example/prop_umbrella.png",
+                "source_job_id": "job_prop_umbrella_1",
                 "stale": False,
                 "review_state": "pending",
             }
@@ -645,3 +647,151 @@ def test_a_run_cut_off_mid_job_picks_up_the_same_job_after_the_owed_set_shrank(
         ("object-picture:prop_umbrella", 0.15)
     ]
     assert "1 object picture(s) are still owed (Ring)" in said
+
+
+def _cut_off_while_watching(
+    desk: Path, api: FakeApi, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ask, then say yes and lose the kit while it watches the job (the job stays pending)."""
+
+    mp.run_draw_props(desk, out=io.StringIO())
+    poll = api.poll_job
+
+    def watch_cut_off(*_a: Any, **_kw: Any) -> dict[str, Any]:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(api, "poll_job", watch_cut_off)
+    with pytest.raises(KeyboardInterrupt):
+        mp.run_draw_props(desk, confirm_spend=True, out=io.StringIO())
+    monkeypatch.setattr(api, "poll_job", poll)
+
+
+def test_a_batch_for_another_story_is_dropped_and_nothing_is_booked(
+    desk: Path, api: FakeApi, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _owed_story(api)
+    _cut_off_while_watching(desk, api, monkeypatch)
+    production = load_production(desk)
+    production.pending["draw-props-batch"]["spine_id"] = "sp_old"
+    save_production(desk, production)
+    out = io.StringIO()
+
+    assert mp.run_draw_props(desk, out=out) == []
+
+    said = out.getvalue()
+    assert "was for another story (sp_old)" in said
+    assert "drawing them costs about $0.30 in all" in said, "priced afresh"
+    assert "draw-props-batch" not in load_production(desk).pending
+    assert load_series(desk).spend_log == []
+
+
+def test_pictures_another_run_drew_meanwhile_are_not_booked(
+    desk: Path, api: FakeApi, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _owed_story(api)
+
+    def enrol_draws_nothing(*_a: Any) -> dict[str, Any]:
+        api.jobs["job_props_1"] = {"job_id": "job_props_1", "status": "completed"}
+        return {"job_id": "job_props_1"}
+
+    api.routes[("POST", ENROL)] = enrol_draws_nothing
+    _cut_off_while_watching(desk, api, monkeypatch)
+    for pid, _ in OWED:
+        api.spine_doc["media_assets"].append(
+            {
+                "relation_type": "prop",
+                "relation_id": pid,
+                "kind": "still",
+                "url": f"https://r2.example/{pid}-plates.png",
+                "source_job_id": f"job_prop_{pid}_plates",
+                "stale": False,
+            }
+        )
+    production = load_production(desk)
+    production.attempts["plates-ep01"] = 1
+    save_production(desk, production)
+    out = io.StringIO()
+
+    with pytest.raises(
+        CommandStopped, match="no object has a new picture from this job"
+    ):
+        mp.run_draw_props(desk, out=out)
+
+    assert "Umbrella, Ring: drawn, but not provably by this job" in out.getvalue()
+    assert load_series(desk).spend_log == []
+    assert "draw-props-batch" not in load_production(desk).pending
+
+
+def test_a_failed_job_clears_the_batch_and_the_next_run_prices_afresh(
+    desk: Path, api: FakeApi
+) -> None:
+    _owed_story(api)
+
+    def failed(*_a: Any) -> dict[str, Any]:
+        api.jobs["job_props_1"] = {
+            "job_id": "job_props_1",
+            "status": "failed",
+            "error": {
+                "code": "provider_failed",
+                "message": "the picture service failed",
+            },
+        }
+        return {"job_id": "job_props_1"}
+
+    api.routes[("POST", ENROL)] = failed
+    mp.run_draw_props(desk, out=io.StringIO())
+    out = io.StringIO()
+
+    with pytest.raises(CommandStopped):
+        mp.run_draw_props(desk, confirm_spend=True, out=out)
+
+    assert "Nothing was drawn or booked by draw-props" in out.getvalue()
+    assert "draw-props-batch" not in load_production(desk).pending
+    again = io.StringIO()
+    mp.run_draw_props(desk, out=again)
+    assert "Picking up" not in again.getvalue()
+    assert "drawing them costs about $0.30 in all" in again.getvalue()
+    assert load_series(desk).spend_log == []
+
+
+def test_a_crash_mid_booking_books_each_picture_once(
+    desk: Path, api: FakeApi, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _owed_story(api)
+    mp.run_draw_props(desk, out=io.StringIO())
+    book = mp.record_spend
+    calls = {"n": 0}
+
+    def crash_after_one(*a: Any, **kw: Any) -> Any:
+        calls["n"] += 1
+        if calls["n"] == 2:
+            raise KeyboardInterrupt
+        return book(*a, **kw)
+
+    monkeypatch.setattr(mp, "record_spend", crash_after_one)
+    with pytest.raises(KeyboardInterrupt):
+        mp.run_draw_props(desk, confirm_spend=True, out=io.StringIO())
+    monkeypatch.setattr(mp, "record_spend", book)
+
+    mp.run_draw_props(desk, out=io.StringIO())
+
+    assert [(e.unit, round(e.usd, 2)) for e in load_series(desk).spend_log] == [
+        ("object-picture:prop_umbrella", 0.15),
+        ("object-picture:prop_ring", 0.15),
+    ]
+    assert len(api.posted(ENROL)) == 1
+
+
+def test_an_unreadable_batch_is_dropped_with_a_plain_message(
+    desk: Path, api: FakeApi
+) -> None:
+    _owed_story(api)
+    production = load_production(desk)
+    production.pending["draw-props-batch"] = {"unit": 3}
+    save_production(desk, production)
+    out = io.StringIO()
+
+    assert mp.run_draw_props(desk, out=out) == []
+
+    assert "could not be read, so it was dropped" in out.getvalue()
+    assert "draw-props-batch" not in load_production(desk).pending

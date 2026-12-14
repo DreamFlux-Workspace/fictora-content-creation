@@ -17,7 +17,7 @@ from creation.episode_commands import (
     _note,
 )
 from creation.harness.http_util import api_error_text
-from creation.ops.floor import record_spend
+from creation.ops.floor import record_spend, take_job_booked
 from creation.production_state import load_production, save_production
 from creation.prop_commands import _error_code, _save_pictures, draw_owed_pictures
 from creation.story_objects import owed_digest, owed_pictures
@@ -310,38 +310,117 @@ def _blocker(
     return None
 
 
+def _picture_jobs(spine: Mapping[str, Any]) -> dict[str, str | None]:
+    """Each object's newest picture: the server job that drew it (``source_job_id``), by prop id."""
+
+    jobs: dict[str, str | None] = {}
+    for asset in spine.get("media_assets") or []:
+        if (
+            isinstance(asset, Mapping)
+            and asset.get("relation_type") == "prop"
+            and asset.get("kind", "still") == "still"
+        ):
+            job = asset.get("source_job_id")
+            jobs[str(asset.get("relation_id"))] = str(job) if job else None
+    return jobs
+
+
+def _valid_batch(raw: Any) -> dict[str, Any] | None:
+    """The batch record, or ``None`` when it is not one this kit wrote."""
+
+    if not isinstance(raw, Mapping):
+        return None
+    props = raw.get("props")
+    usd, owed = _usd(raw.get("usd")), raw.get("owed")
+    if (
+        not isinstance(raw.get("unit"), str)
+        or not isinstance(raw.get("spine_id"), str)
+        or not isinstance(props, list)
+        or not all(isinstance(p, (list, tuple)) and len(p) == 2 for p in props)
+        or usd is None
+        or isinstance(owed, bool)
+        or not isinstance(owed, int)
+        or owed <= 0
+        or not isinstance(raw.get("before"), Mapping)
+        or not isinstance(raw.get("attempts"), Mapping)
+    ):
+        return None
+    return dict(raw)
+
+
+def _drop_batch(desk: Path, unit: str | None = None) -> None:
+    production = load_production(desk)
+    production.pending.pop(_BATCH, None)
+    if unit:
+        production.drawing_estimates.pop(unit, None)
+    save_production(desk, production)
+
+
+def _another_job_ran(desk: Path, batch: Mapping[str, Any]) -> bool:
+    """Whether a picture job other than the batch's finished on this desk since the yes."""
+
+    attempts = load_production(desk).attempts
+    return any(
+        count > int(batch["attempts"].get(unit, 0))
+        for unit, count in attempts.items()
+        if unit != batch["unit"]
+    )
+
+
 def _finish_batch(
     desk: Path, run: Any, ep: int, batch: Mapping[str, Any], out: Any
 ) -> list[Path]:
-    """Save and book what the batch's job drew, then clear the batch; what it did not draw stays owed."""
+    """Save and book the pictures this batch's job drew, then clear the batch; the rest stays owed.
 
-    spine = run.spine(load_production(desk).spine_id or "")
+    A picture counts as this job's when its ``source_job_id`` changed since the
+    yes and no other picture job finished on the desk meanwhile; anything else
+    is named and not booked. Each booking carries the picture's job id, so a
+    rerun after a crash mid-booking never books one twice.
+    """
+
+    spine = run.spine(str(batch["spine_id"]))
     _, still = owed_pictures(spine)
     still_ids = {pid for pid, _ in still}
-    asked = [(str(pid), str(name)) for pid, name in batch["props"]]
-    drawn = [(pid, name) for pid, name in asked if pid not in still_ids]
-    left = [(pid, name) for pid, name in asked if pid in still_ids]
-    saved = _save_pictures(desk, spine, ep=ep, props=drawn, cast=[]) if drawn else {}
+    jobs = _picture_jobs(spine)
+    shared = _another_job_ran(desk, batch)
+    drawn: list[tuple[str, str, str]] = []
+    left: list[tuple[str, str]] = []
+    elsewhere: list[tuple[str, str]] = []
+    for pid, name in ((str(p), str(n)) for p, n in batch["props"]):
+        job = jobs.get(pid)
+        if pid in still_ids:
+            left.append((pid, name))
+        elif job and job != batch["before"].get(pid) and not shared:
+            drawn.append((pid, name, job))
+        else:
+            elsewhere.append((pid, name))
+    pairs = [(pid, name) for pid, name, _ in drawn]
+    saved = _save_pictures(desk, spine, ep=ep, props=pairs, cast=[]) if drawn else {}
     each = float(batch["usd"]) / int(batch["owed"])
-    for pid, _ in drawn:
-        record_spend(desk, episode=ep, usd=each, unit=f"object-picture:{pid}")
-    production = load_production(desk)
-    production.pending.pop(_BATCH, None)
-    production.drawing_estimates.pop(str(batch["unit"]), None)
-    save_production(desk, production)
+    for pid, _, job in drawn:
+        if not take_job_booked(desk, job):
+            record_spend(
+                desk, episode=ep, usd=each, unit=f"object-picture:{pid}", job_id=job
+            )
+    _drop_batch(desk, str(batch["unit"]))
+    if elsewhere:
+        print(
+            f"{_names(elsewhere)}: drawn, but not provably by this job (another picture run finished on this "
+            "desk meanwhile, or the story does not say which job drew it). Not booked here.",
+            file=out,
+        )
     if not drawn:
         raise CommandStopped(
-            "the picture job finished but no object has a new picture on the story (it failed, never started, "
-            "or the server handed back an earlier job). Nothing was booked; run draw-props again for a new "
-            "price, and tell the Fictora team if it happens again."
+            "no object has a new picture from this job (it failed, never started, or another run drew them). "
+            "Nothing was booked; run draw-props again for a fresh price if any are still owed."
         )
     booked = each * len(drawn)
     _note(
         desk,
         ep,
-        f"owed object pictures drawn: {_names(drawn)}; {len(drawn)} picture(s), ${booked:.2f}.",
+        f"owed object pictures drawn: {_names(pairs)}; {len(drawn)} picture(s), ${booked:.2f}.",
     )
-    for pid, name in drawn:
+    for pid, name in pairs:
         if pid in saved:
             print(str(saved[pid]), file=out)
         else:
@@ -359,7 +438,7 @@ def _finish_batch(
             f"{len(left)} object picture(s) are still owed ({_names(left)}); run draw-props again for their price.",
             file=out,
         )
-    again = "" if production.phase == "wait_plates" else " --again"
+    again = "" if load_production(desk).phase == "wait_plates" else " --again"
     print(
         "Show the new pictures to the human; one yes covers the cast and objects: "
         f"fictora-produce approve --desk {desk} --gate plates{again} ($0, draws nothing). "
@@ -369,24 +448,68 @@ def _finish_batch(
     return list(saved.values())
 
 
+def _run_batch_job(
+    desk: Path, run: Any, batch: Mapping[str, Any], spine: Mapping[str, Any], out: Any
+) -> None:
+    """Run (or pick up) the batch's job; a job that ended failed clears the batch."""
+
+    unit = str(batch["unit"])
+    try:
+        draw_owed_pictures(
+            desk,
+            run,
+            spine,
+            unit=unit,
+            what="the owed object pictures",
+            terminal_name=f"{unit}-terminal",
+        )
+    except CommandStopped:
+        if unit not in load_production(desk).pending:
+            _drop_batch(desk, unit)
+            print(
+                "The picture job ended without finishing. Nothing was drawn or booked by draw-props; "
+                "the next draw-props asks for a fresh price.",
+                file=out,
+            )
+        raise
+
+
 def _resume_batch(
-    desk: Path, run: Any, ep: int, batch: Mapping[str, Any], out: Any
-) -> list[Path]:
+    desk: Path, run: Any, ep: int, raw: Any, spine_id: str, out: Any
+) -> list[Path] | None:
+    """Finish an earlier yes's batch, or drop a batch that cannot be finished (``None``: price afresh)."""
+
+    batch = _valid_batch(raw)
+    if batch is None:
+        _drop_batch(desk)
+        print(
+            "An earlier draw-props record on this desk could not be read, so it was dropped. Nothing was "
+            "booked from it.",
+            file=out,
+        )
+        return None
+    if batch["spine_id"] != spine_id:
+        _drop_batch(desk, str(batch["unit"]))
+        print(
+            f"An earlier draw-props yes was for another story ({batch['spine_id']}); this desk is now on "
+            f"{spine_id}. It was dropped and nothing was booked from it.",
+            file=out,
+        )
+        return None
     unit = str(batch["unit"])
     print(
         f"Picking up the object pictures the human already said yes to ({len(batch['props'])} picture(s), "
         f"${float(batch['usd']):.2f}); no second charge.",
         file=out,
     )
-    if unit in load_production(desk).pending:
-        draw_owed_pictures(
-            desk,
-            run,
-            run.spine(load_production(desk).spine_id or ""),
-            unit=unit,
-            what="the owed object pictures",
-            terminal_name=f"{unit}-terminal",
-        )
+    pending = load_production(desk).pending.get(unit)
+    if pending is not None:
+        if pending.get("job_id"):
+            batch["job_id"] = pending["job_id"]
+            production = load_production(desk)
+            production.pending[_BATCH] = batch
+            save_production(desk, production)
+        _run_batch_job(desk, run, batch, run.spine(spine_id), out)
     return _finish_batch(desk, run, ep, batch, out)
 
 
@@ -438,9 +561,11 @@ def run_draw_props(
     ep = state.episode_ordinal
     command = f"fictora-produce draw-props --desk {desk}"
     try:
-        batch = load_production(desk).pending.get(_BATCH)
-        if batch:
-            return _resume_batch(desk, run, ep, batch, out)
+        raw = load_production(desk).pending.get(_BATCH)
+        if raw is not None:
+            done = _resume_batch(desk, run, ep, raw, state.spine_id or "", out)
+            if done is not None:
+                return done
         status, report = run.get_optional(
             f"/v1/spines/{state.spine_id}/story-objects/missing"
         )
@@ -502,21 +627,24 @@ def run_draw_props(
                 file=out,
             )
             return []
-        batch = {"unit": unit, "props": props_owed, "usd": usd, "owed": owed}
+        jobs = _picture_jobs(spine)
+        batch = {
+            "unit": unit,
+            "spine_id": state.spine_id,
+            "props": props_owed,
+            "usd": usd,
+            "owed": owed,
+            "before": {pid: jobs.get(pid) for pid, _ in props_owed},
+            "attempts": dict(production.attempts),
+            "job_id": None,
+        }
         production.pending[_BATCH] = batch
         save_production(desk, production)
         print(
             f"Drawing with the human's yes: {owed} object picture(s), ${usd:.2f}.",
             file=out,
         )
-        draw_owed_pictures(
-            desk,
-            run,
-            spine,
-            unit=unit,
-            what="the owed object pictures",
-            terminal_name=f"{unit}-terminal",
-        )
+        _run_batch_job(desk, run, batch, spine, out)
         return _finish_batch(desk, run, ep, batch, out)
     finally:
         run.client.close()
