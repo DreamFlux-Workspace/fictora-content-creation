@@ -8,10 +8,8 @@ import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote
 
 from creation.episode_commands import (
-    RESTARTABLE_JOB_STATUSES,
     CommandStopped,
     _desk_session,
     _hold_for_look,
@@ -26,6 +24,7 @@ from creation.prop_commands import (
     _error_code,
     _save_pictures,
     draw_owed_pictures,
+    drop_ended_job,
 )
 from creation.story_objects import owed_digest, owed_pictures
 
@@ -479,21 +478,6 @@ def _run_batch_job(
         raise
 
 
-def _saved_job_status(run: Any, pending: Mapping[str, Any]) -> str | None:
-    """The saved picture job's status on the server, or ``None`` when there is no saved job or no answer."""
-
-    job_id = pending.get("job_id")
-    if not job_id:
-        return None
-    code, payload = run.get_optional(
-        f"/v1/video-generations/{quote(str(job_id), safe='')}"
-    )
-    if code != 200 or not isinstance(payload, Mapping):
-        return None
-    status = payload.get("status")
-    return str(status) if status else None
-
-
 def _resume_batch(
     desk: Path, run: Any, ep: int, raw: Any, spine_id: str, out: Any
 ) -> list[Path] | None:
@@ -522,20 +506,11 @@ def _resume_batch(
         f"${float(batch['usd']):.2f}); no second charge.",
         file=out,
     )
-    pending = load_production(desk).pending.get(unit)
-    if pending is not None:
-        status = _saved_job_status(run, pending)
-        if status in RESTARTABLE_JOB_STATUSES:
-            production = load_production(desk)
-            production.pending.pop(unit, None)
-            production.attempts[unit] = production.attempts.get(unit, 0) + 1
-            save_production(desk, production)
+    if unit in load_production(desk).pending:
+        ended = drop_ended_job(desk, run, unit)
+        if ended:
             _drop_batch(desk, unit)
-            raise CommandStopped(
-                f"the picture job from the earlier yes ({pending.get('job_id')}) ended "
-                f"{status}; nothing more was sent and nothing was booked from it. "
-                "Run draw-props again for a fresh price."
-            )
+            raise CommandStopped(f"{ended} Run draw-props again for a fresh price.")
         _run_batch_job(desk, run, batch, run.spine(spine_id), out)
     return _finish_batch(desk, run, ep, batch, out)
 
