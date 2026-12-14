@@ -1682,7 +1682,8 @@ def plates_price(
     -------
     tuple[float, str, float, int | None]
         Dollars, what they cover for the price line, the object part of the dollars, and the
-        server's count of object pictures owed (``None`` for an older server).
+        server's count of object pictures owed (``None`` for an older server, or when the kit's own
+        count set the price).
 
     Raises
     ------
@@ -1693,11 +1694,13 @@ def plates_price(
     kit_usd = round(float(STILL_USD) * kit_objects, 2)
     server = None if legacy else server_objects_owed(run, spine_id)
     objects, objects_usd, note = kit_objects, kit_usd, ""
+    priced_by_server = False
     if server is None:
         if kit_objects:
             note = " (the server gave no object price, an older server: counted from the story's own object list)"
     elif round(server[1], 2) >= kit_usd:
         objects, objects_usd = server[0], round(server[1], 2)
+        priced_by_server = True
     else:
         note = f" (the server counted {server[0]}, fewer than the story's {kit_objects}: the higher price is shown)"
     what = f"{cast_count} character picture(s)"
@@ -1707,8 +1710,21 @@ def plates_price(
         round(float(STILL_USD) * cast_count + objects_usd, 2),
         what,
         objects_usd,
-        None if server is None else server[0],
+        server[0] if server is not None and priced_by_server else None,
     )
+
+
+def book_legacy_plates(desk: Path, ep: int, plates: int, objects: int) -> None:
+    """Book a legacy desk's plates step as it always was: every picture at the still price."""
+
+    if plates or objects:
+        record_spend(
+            desk,
+            episode=ep,
+            usd=round(float(STILL_USD) * (plates + objects), 2),
+            unit=f"plates x{plates}"
+            + (f" + object pictures x{objects}" if objects else ""),
+        )
 
 
 def drawing_spend_stop(
@@ -2108,7 +2124,8 @@ def run_step(
             # Story objects owed a picture (fictora-drama story_props) are drawn by the
             # same step, one still each, never per take.
             objects_owed = objects_to_draw(spine_now, episode=ep)
-            if not is_legacy(desk):
+            legacy = is_legacy(desk)
+            if not legacy:
                 voices_first = voices_first_refusal(
                     desk, spine_now, episode=ep, run=run, stage="the plates"
                 )
@@ -2122,7 +2139,7 @@ def run_step(
                 state.spine_id,
                 cast_count=cast_count,
                 kit_objects=len(objects_owed),
-                legacy=is_legacy(desk),
+                legacy=legacy,
             )
             priced = drawing_spend_stop(
                 desk,
@@ -2193,19 +2210,8 @@ def run_step(
             enrol_job = enrolment.job_id or None
             object_booking, object_unit = 0.0, "object pictures (server price)"
             drawn_objects = len(objects_owed) - len(objects_to_draw(spine, episode=ep))
-            if is_legacy(desk):
-                if paths or drawn_objects:
-                    record_spend(
-                        desk,
-                        episode=ep,
-                        usd=round(float(STILL_USD) * (len(paths) + drawn_objects), 2),
-                        unit=f"plates x{len(paths)}"
-                        + (
-                            f" + object pictures x{drawn_objects}"
-                            if drawn_objects
-                            else ""
-                        ),
-                    )
+            if legacy:
+                book_legacy_plates(desk, ep, len(paths), drawn_objects)
             else:
                 if objects_usd > 0 and not (
                     enrol_job and take_job_booked(desk, enrol_job)
@@ -2215,11 +2221,17 @@ def run_step(
                         verified = True
                     except ObjectPriceUnreadable:
                         owed_after, verified = None, False
-                    if owed_before is not None and owed_after is not None:
-                        before, drawn = owed_before, owed_before - owed_after[0]
+                    server_drop = (
+                        owed_before - owed_after[0]
+                        if owed_before is not None and owed_after is not None
+                        else 0
+                    )
+                    if server_drop > 0:
+                        before, drawn = owed_before or 0, server_drop
                     else:
                         before, drawn = len(objects_owed), drawn_objects
-                    if drawn > 0 and before > 0 and verified:
+                    if verified and drawn > 0 and before > 0:
+                        drawn = min(drawn, before)
                         object_booking = round(objects_usd * drawn / before, 2)
                         object_unit = f"object pictures x{drawn} of {before} (server price, pro rata)"
                     elif not verified:
@@ -2232,8 +2244,8 @@ def run_step(
                     else:
                         _note(
                             ep_dir,
-                            "No object picture was drawn by this job (the server's owed count did not drop): "
-                            "no object line was booked.",
+                            "No object picture was drawn by this job (the owed count did not drop; "
+                            "it may have risen during the job): no object line was booked.",
                         )
                 if cast_plates:
                     record_spend(

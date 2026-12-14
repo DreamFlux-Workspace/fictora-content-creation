@@ -291,3 +291,53 @@ def test_two_500s_stop_the_show(desk: Path, api: FakeApi) -> None:
         orchestrate.run_step(desk)
 
     assert len(reads) == 2
+
+
+def test_a_server_count_that_rose_falls_back_to_the_kits_own_drop(
+    desk: Path, api: FakeApi
+) -> None:
+    _plates_price(desk, api, [KEPT], {"pictures_owed": 1, "draw_cost_usd": 0.30})
+
+    def enrol(_m: str, _p: str, _body: dict[str, Any] | None) -> dict[str, Any]:
+        api.spine_doc["media_assets"] = [
+            {
+                "relation_type": "prop",
+                "relation_id": "prop_lamp",
+                "kind": "still",
+                "url": "https://example.invalid/lamp.png",
+            }
+        ]
+        api.routes[("GET", MISSING)] = {"pictures_owed": 2, "draw_cost_usd": 0.60}
+        return {"job_id": "job_cast"}
+
+    api.routes[("POST", "/v1/spines/sp1/cast/enrol")] = enrol
+    api.jobs["job_cast"] = {"status": "completed"}
+    orchestrate.run_step(desk, confirm_spend=True)
+    log = {e.unit: e for e in load_series(desk).spend_log}
+
+    line = log["object pictures x1 of 1 (server price, pro rata)"]
+    assert line.usd == pytest.approx(0.30)
+
+
+def test_a_rising_count_with_no_kit_drop_books_nothing_and_says_so(
+    desk: Path, api: FakeApi
+) -> None:
+    log = _confirm_with_after(desk, api, {"pictures_owed": 2, "draw_cost_usd": 0.60})
+
+    assert not [unit for unit in log if unit.startswith("object pictures")]
+    notes = "\n".join(p.read_text() for p in desk.glob("ep01/run-notes.md"))
+    assert "may have risen during the job" in notes
+
+
+def test_a_legacy_desk_books_the_flat_plates_line(desk: Path, api: FakeApi) -> None:
+    from creation.rules_epoch import run_rules_epoch
+
+    run_rules_epoch(desk, set_to="legacy", out=io.StringIO())
+    set_phase(desk, "ready_cast_enrol")
+    api.routes[("POST", "/v1/spines/sp1/cast/enrol")] = {"job_id": "job_cast"}
+    api.jobs["job_cast"] = {"status": "completed"}
+    orchestrate.run_step(desk)
+
+    units = [e.unit for e in load_series(desk).spend_log]
+    assert units
+    assert all(u.startswith("plates x") for u in units)
