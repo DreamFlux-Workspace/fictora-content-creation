@@ -168,16 +168,45 @@ def test_an_unreadable_object_price_stops_the_confirm_and_sends_nothing(
     assert not api.posted("/v1/spines/sp1/cast/enrol")
 
 
+def _confirm_with_after(desk: Path, api: FakeApi, after: Any) -> dict[str, Any]:
+    _plates_price(desk, api, [SUGGESTED], {"pictures_owed": 1, "draw_cost_usd": 0.30})
+
+    def enrol(_m: str, _p: str, _body: dict[str, Any] | None) -> dict[str, Any]:
+        api.routes[("GET", MISSING)] = after
+        return {"job_id": "job_cast"}
+
+    api.routes[("POST", "/v1/spines/sp1/cast/enrol")] = enrol
+    api.jobs["job_cast"] = {"status": "completed"}
+    orchestrate.run_step(desk, confirm_spend=True)
+    return {e.unit: e for e in load_series(desk).spend_log}
+
+
 def test_the_ledger_books_the_confirmed_server_object_price_once(
     desk: Path, api: FakeApi
 ) -> None:
-    _plates_price(desk, api, [SUGGESTED], {"pictures_owed": 1, "draw_cost_usd": 0.30})
-    api.routes[("POST", "/v1/spines/sp1/cast/enrol")] = {"job_id": "job_cast"}
-    api.jobs["job_cast"] = {"status": "completed", "job_id": "job_cast"}
+    log = _confirm_with_after(desk, api, {"pictures_owed": 0, "draw_cost_usd": 0.0})
 
-    orchestrate.run_step(desk, confirm_spend=True)
-
-    log = {e.unit: e for e in load_series(desk).spend_log}
-    assert log["object pictures (server price)"].usd == pytest.approx(0.30)
-    assert log["object pictures (server price)"].job_id == "job_cast"
+    line = log["object pictures (server price)"]
+    assert line.usd == pytest.approx(0.30)
+    assert line.job_id == "job_cast"
     assert take_job_booked(desk, "job_cast")
+
+
+def test_no_object_line_is_booked_when_the_owed_count_did_not_drop(
+    desk: Path, api: FakeApi
+) -> None:
+    log = _confirm_with_after(desk, api, {"pictures_owed": 1, "draw_cost_usd": 0.30})
+
+    assert "object pictures (server price)" not in log
+    notes = "\n".join(p.read_text() for p in desk.glob("ep01/run-notes.md"))
+    assert "no object line was booked" in notes
+
+
+def test_an_unreadable_recount_books_the_confirmed_price_as_unverified(
+    desk: Path, api: FakeApi
+) -> None:
+    log = _confirm_with_after(desk, api, (503, {"error": {"code": "busy"}}))
+
+    assert log["object pictures (server price)"].usd == pytest.approx(0.30)
+    notes = "\n".join(p.read_text() for p in desk.glob("ep01/run-notes.md"))
+    assert "unverified" in notes

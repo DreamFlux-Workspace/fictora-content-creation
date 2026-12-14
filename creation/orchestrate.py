@@ -34,6 +34,7 @@ from creation.story_objects import (
     object_picture_urls,
     objects_owing_approval,
     objects_to_draw,
+    ObjectPriceUnreadable,
     server_objects_owed,
     owed_digest,
 )
@@ -1652,7 +1653,7 @@ def save_new_object_pictures(
 
 def plates_price(
     run: Any, spine_id: str, *, cast_count: int, kit_objects: int
-) -> tuple[float, str, float]:
+) -> tuple[float, str, float, int | None]:
     """The plates step's price: the cast at the still price, the objects at the server's price.
 
     The server's picture job draws the objects it suggested as well as the kept ones, so its
@@ -1673,8 +1674,9 @@ def plates_price(
 
     Returns
     -------
-    tuple[float, str, float]
-        Dollars, what they cover for the price line, and the object part of the dollars.
+    tuple[float, str, float, int | None]
+        Dollars, what they cover for the price line, the object part of the dollars, and the
+        server's count of object pictures owed (``None`` for an older server).
 
     Raises
     ------
@@ -1695,7 +1697,12 @@ def plates_price(
     what = f"{cast_count} character picture(s)"
     if objects or note:
         what += f" + {objects} object picture(s) owed across the story{note}"
-    return round(float(STILL_USD) * cast_count + objects_usd, 2), what, objects_usd
+    return (
+        round(float(STILL_USD) * cast_count + objects_usd, 2),
+        what,
+        objects_usd,
+        None if server is None else server[0],
+    )
 
 
 def drawing_spend_stop(
@@ -1704,7 +1711,7 @@ def drawing_spend_stop(
     *,
     kind: str,
     confirm_spend: bool,
-    count: int = 0,
+    count: int | None,
     usd: float | None = None,
     what: str | None = None,
 ) -> StepResult | None:
@@ -1728,7 +1735,7 @@ def drawing_spend_stop(
     confirm_spend
         The operator's ``--confirm-spend``.
     count
-        Pictures to draw (takes for boards); unused when ``usd`` prices the plates.
+        Takes to draw boards for; ``None`` when ``usd`` prices the plates.
     usd
         The price when it is not ``count`` stills (the plates step's server-priced objects).
     what
@@ -1749,7 +1756,11 @@ def drawing_spend_stop(
     if is_legacy(desk):
         return None
     key = f"{kind}-ep{state.episode_ordinal:02d}"
-    now = round(float(STILL_USD) * count, 2) if usd is None else round(usd, 2)
+    if usd is None:
+        assert count is not None
+        now = round(float(STILL_USD) * count, 2)
+    else:
+        now = round(usd, 2)
     if confirm_spend:
         if key in state.drawing_estimates:
             shown = state.drawing_estimates[key]
@@ -2100,7 +2111,7 @@ def run_step(
             cast_count = (
                 len(owing) if owing is not None else len(drawn_cast_rows(spine_now))
             )
-            plates_usd, plates_what, objects_usd = plates_price(
+            plates_usd, plates_what, objects_usd, owed_before = plates_price(
                 run,
                 state.spine_id,
                 cast_count=cast_count,
@@ -2111,6 +2122,7 @@ def run_step(
                 state,
                 kind="plates",
                 confirm_spend=confirm_spend,
+                count=None,
                 usd=plates_usd,
                 what=plates_what,
             )
@@ -2166,15 +2178,35 @@ def run_step(
                     object_paths.append(str(path))
             finally:
                 fetch.close()
-            # Paid: the cast plates, and the object pictures at the price the human agreed to.
+            # Paid: the cast plates, and the object pictures at the price re-read at confirm,
+            # only when the job drew them.
             cast_plates = len(paths)
-            enrol_job = str(enrolment.terminal.get("job_id") or "") or None
-            object_booking = (
-                objects_usd
-                if objects_usd > 0
-                and not (enrol_job and take_job_booked(desk, enrol_job))
-                else 0.0
-            )
+            enrol_job = enrolment.job_id or None
+            object_booking = 0.0
+            if objects_usd > 0 and not (enrol_job and take_job_booked(desk, enrol_job)):
+                try:
+                    owed_after = server_objects_owed(run, state.spine_id)
+                    verified = True
+                except ObjectPriceUnreadable:
+                    owed_after, verified = None, False
+                if owed_before is not None and owed_after is not None:
+                    drew = owed_after[0] < owed_before
+                else:
+                    drew = len(objects_owed) > len(objects_to_draw(spine, episode=ep))
+                if drew or not verified:
+                    object_booking = objects_usd
+                    if not verified:
+                        _note(
+                            ep_dir,
+                            "Object pictures booked at the confirmed price, unverified: the server's count "
+                            "could not be re-read after the job.",
+                        )
+                else:
+                    _note(
+                        ep_dir,
+                        "No object picture was drawn by this job (the server's owed count did not drop): "
+                        "no object line was booked.",
+                    )
             if cast_plates:
                 record_spend(
                     desk,
