@@ -1714,7 +1714,9 @@ def plates_price(
     )
 
 
-def book_legacy_plates(desk: Path, ep: int, plates: int, objects: int) -> None:
+def book_legacy_plates(
+    desk: Path, ep: int, plates: int, objects: int, job_id: str | None = None
+) -> None:
     """Book a legacy desk's plates step as it always was: every picture at the still price."""
 
     if plates or objects:
@@ -1724,6 +1726,7 @@ def book_legacy_plates(desk: Path, ep: int, plates: int, objects: int) -> None:
             usd=round(float(STILL_USD) * (plates + objects), 2),
             unit=f"plates x{plates}"
             + (f" + object pictures x{objects}" if objects else ""),
+            job_id=job_id,
         )
 
 
@@ -2210,12 +2213,15 @@ def run_step(
             enrol_job = enrolment.job_id or None
             object_booking, object_unit = 0.0, "object pictures (server price)"
             drawn_objects = len(objects_owed) - len(objects_to_draw(spine, episode=ep))
-            if legacy:
-                book_legacy_plates(desk, ep, len(paths), drawn_objects)
+            if enrol_job and take_job_booked(desk, enrol_job):
+                _note(
+                    ep_dir,
+                    f"The plates job {enrol_job} is already booked; not booked again.",
+                )
+            elif legacy:
+                book_legacy_plates(desk, ep, len(paths), drawn_objects, enrol_job)
             else:
-                if objects_usd > 0 and not (
-                    enrol_job and take_job_booked(desk, enrol_job)
-                ):
+                if objects_usd > 0:
                     try:
                         owed_after = server_objects_owed(run, state.spine_id)
                         verified = True
@@ -2253,6 +2259,7 @@ def run_step(
                         episode=ep,
                         usd=round(float(STILL_USD) * cast_plates, 2),
                         unit=f"plates x{cast_plates}",
+                        job_id=enrol_job,
                     )
                 if object_booking:
                     record_spend(

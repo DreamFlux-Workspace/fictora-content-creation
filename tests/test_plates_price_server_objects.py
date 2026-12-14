@@ -16,7 +16,7 @@ import pytest
 
 from conftest import set_phase
 from creation import orchestrate
-from creation.ops.floor import take_job_booked
+from creation.ops.floor import record_spend, take_job_booked
 from creation.ops.state import load_series
 from creation.production_state import load_production
 from fake_api import FakeApi
@@ -341,3 +341,13 @@ def test_a_legacy_desk_books_the_flat_plates_line(desk: Path, api: FakeApi) -> N
     units = [e.unit for e in load_series(desk).spend_log]
     assert units
     assert all(u.startswith("plates x") for u in units)
+
+
+def test_a_plates_job_collected_again_is_not_booked_again(
+    desk: Path, api: FakeApi
+) -> None:
+    record_spend(desk, episode=1, usd=0.30, unit="plates x1", job_id="job_cast")
+
+    _confirm_with_after(desk, api, {"pictures_owed": 0, "draw_cost_usd": 0.0})
+
+    assert [e.unit for e in load_series(desk).spend_log] == ["plates x1"]
