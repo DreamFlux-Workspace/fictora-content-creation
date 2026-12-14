@@ -629,14 +629,14 @@ def enrol_cast(
 
 
 def approve_cast(
-    run: DramaApiRunSession, *, spine_id: str, tag: str = "ep1"
+    run: DramaApiRunSession, *, spine_id: str, episode: int, tag: str = "ep1"
 ) -> dict[str, Any]:
     """Human yes on cast plates."""
 
     spine = run.spine(spine_id)
     approved = run.post(
         f"/v1/spines/{spine_id}/cast/approve",
-        {"spine_version": spine["spine_version"]},
+        {"spine_version": spine["spine_version"], "episode_ordinal": episode},
         idempotency_key=f"{run.prefix}-{tag}-cast-approve",
     )
     run.save(f"07_{tag}_cast_approved.json", approved)

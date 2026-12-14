@@ -64,7 +64,7 @@ def test_again_resends_the_approval_on_the_current_version_with_a_fresh_key(
         == 0
     )
 
-    assert api.posted(APPROVE) == [{"spine_version": version}] * 2
+    assert api.posted(APPROVE) == [{"spine_version": version, "episode_ordinal": 1}] * 2
     first, second = _approve_keys(api)
     assert first != second and "reapprove" in (first or "")
     out = capsys.readouterr().out
@@ -102,3 +102,18 @@ def test_again_refuses_before_the_first_yes_and_on_other_gates(
     )
     assert "--gate plates or --gate board" in capsys.readouterr().err
     assert api.posted(APPROVE) == []
+
+
+def test_again_sends_the_episode_the_desk_is_working_on(
+    desk: Path, api: FakeApi
+) -> None:
+    approve_series_gate(desk, "plates", path="plates/cast_the-statue-v2.png")
+    set_phase(desk, "failed", failed_phase="ready_boards_enrol", episode_ordinal=2)
+    api.routes[("POST", APPROVE)] = {"approved": True}
+
+    assert (
+        produce_main(["approve", "--desk", str(desk), "--gate", "plates", "--again"])
+        == 0
+    )
+
+    assert [body["episode_ordinal"] for body in api.posted(APPROVE) if body] == [2]

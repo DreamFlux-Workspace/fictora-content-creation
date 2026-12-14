@@ -114,7 +114,7 @@ def main() -> int:
             video_lane="minimax-h3",
         )
         print("phase=cast_approve", flush=True)
-        stages.approve_cast(run, spine_id=spine_id)
+        stages.approve_cast(run, spine_id=spine_id, episode=1)
 
         print("phase=script_approve", flush=True)
         stages.approve_script(run, spine_id=spine_id)
