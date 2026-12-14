@@ -18,6 +18,7 @@ from creation.episode_commands import (
     _note,
 )
 from creation.harness.http_util import api_error_text
+from creation.new_cast import cast_owing_pictures, server_pictures_owed
 from creation.ops.floor import record_spend, take_job_booked
 from creation.production_state import load_production, save_production
 from creation.prop_commands import (
@@ -303,9 +304,9 @@ def _blocker(
         )
     if cast_owed:
         return (
-            f"the story also owes {len(cast_owed)} cast picture(s) ({_names(cast_owed)}). One picture job "
-            "draws those too, and the server's price covers object pictures only. Draw the cast first "
-            "(`step` at the plates, or redraw-plate), then run draw-props again"
+            f"the story also owes {len(cast_owed)} cast picture(s) for this episode or earlier "
+            f"({_names(cast_owed)}). Those are drawn and approved at the plates step, not by draw-props. "
+            "Draw the cast first (`step` at the plates, or redraw-plate), then run draw-props again"
         )
     if not confirm_spend:
         return None
@@ -462,7 +463,12 @@ def _run_batch_job(
     unit = str(batch["unit"])
     try:
         draw_owed_pictures(
-            desk, run, spine, unit=unit, terminal_name=f"{unit}-terminal"
+            desk,
+            run,
+            spine,
+            unit=unit,
+            terminal_name=f"{unit}-terminal",
+            objects_only=True,
         )
     except (StoryChanged, JobEnded):
         _drop_batch(desk, unit)
@@ -585,6 +591,8 @@ def run_draw_props(
         cost = report.get("draw_cost_usd")
         usd = _usd(cost)
         cast_owed, props_owed = owed_pictures(spine)
+        if server_pictures_owed(spine) is not None:
+            cast_owed = cast_owing_pictures(spine, episode=ep)
         unit = f"props-owed-{owed_digest([pid for pid, _ in props_owed])}"
         if usd is None:
             print(

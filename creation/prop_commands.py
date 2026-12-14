@@ -40,6 +40,7 @@ from creation.board_note import CAST_NOTE_MAX, check_note_length
 from creation.episode_commands import (
     STALE_DRAW_CODE,
     CommandStopped,
+    JobRefused,
     _desk_session,
     _hold_for_look,
     _hold_for_pitch,
@@ -49,7 +50,7 @@ from creation.episode_commands import (
     _save_desk_json,
     run_unit,
 )
-from creation.harness.http_util import api_error_text
+from creation.harness.http_util import ApiRefused, api_error_text
 from creation.harness.stages_gated import scene_prompt
 from creation.harness.visual_first_ep1 import reuse_generation_body
 from creation.ops.floor import record_spend
@@ -605,6 +606,60 @@ def run_redraw_prop(
     return path
 
 
+OBJECTS_ONLY_WORDS = {
+    "no_object_pictures_owed": (
+        "The server says no object pictures are owed any more, so nothing was drawn or charged. "
+        "Run draw-props again to read the story afresh."
+    ),
+    "objects_only_needs_a_drawn_character": (
+        "The server draws object pictures only beside a character who already has a drawn picture, "
+        "and this story has none yet. Nothing was drawn or charged. Draw the cast first (the plates "
+        "step), then run draw-props again."
+    ),
+    "object_pictures_uncompiled": (
+        "The server has not prepared this story's object pictures yet, so it could not draw them. "
+        "Nothing was drawn or charged. Run draw-props again after the story's next step, and tell the "
+        "Fictora team if it keeps happening."
+    ),
+    "cast_enrolment_in_progress": (
+        "Another picture job is already running on this story, so nothing was sent. Wait for it to "
+        "finish, then run draw-props again for a fresh price."
+    ),
+    "idempotency_conflict": (
+        "The server already holds a picture job under this send key with a different request (the "
+        "same send made with and without the objects-only setting). Nothing more was sent; tell the "
+        "Fictora team."
+    ),
+}
+
+OBJECTS_ONLY_UNSUPPORTED = (
+    "The server doesn't support drawing objects alone yet. Nothing was sent or charged. Drawing "
+    "without that setting would also draw character portraits, so draw-props does not try it; "
+    "wait for the server update."
+)
+
+
+def _objects_only_stop(
+    exc: CommandStopped | ApiRefused, desk: Path, unit: str
+) -> CommandStopped | None:
+    cause = exc if isinstance(exc, ApiRefused) else exc.__cause__
+    if not isinstance(cause, ApiRefused):
+        return None
+    code = _error_code(cause.body)
+    if code == "idempotency_conflict":
+        return CommandStopped(OBJECTS_ONLY_WORDS[code])
+    if code in OBJECTS_ONLY_WORDS:
+        return JobRefused(OBJECTS_ONLY_WORDS[code])
+    if cause.status == 422 and "objects_only" in str(cause.body):
+        state = load_production(desk)
+        if unit in state.pending:
+            state.pending.pop(unit)
+            state.attempts[unit] = state.attempts.get(unit, 0) + 1
+            save_production(desk, state)
+        return JobRefused(OBJECTS_ONLY_UNSUPPORTED)
+    return None
+
+
 class StoryChanged(CommandStopped):
     """The story changed after the price was shown; the picture job was refused and nothing more is sent."""
 
@@ -622,6 +677,7 @@ def draw_owed_pictures(
     *,
     unit: str,
     terminal_name: str,
+    objects_only: bool = False,
 ) -> tuple[dict[str, Any], list[tuple[str, str]], list[tuple[str, str]]]:
     """Run one picture job (``cast/enrol``) under ``unit``; the server draws only what the story owes.
 
@@ -640,6 +696,10 @@ def draw_owed_pictures(
         The job's unit name; its own per command so it never collides with the plates step.
     terminal_name
         Name of the desk JSON the finished job is saved under.
+    objects_only
+        Send ``objects_only: true``: the server draws and charges only the owed object pictures,
+        never a portrait. An older server refuses the field and the job stops; it is never sent
+        again without it.
 
     Returns
     -------
@@ -651,6 +711,9 @@ def draw_owed_pictures(
     ------
     StoryChanged
         The server refused the job because the story changed.
+    JobRefused
+        With ``objects_only``, the server refused the field or the job under one of its own codes;
+        the stop says why in plain words.
     JobEnded
         The saved job had ended failed or cancelled; it is never sent again under the old price.
         Its :class:`JobRefused` subclass: the server refused the send, and its key was dropped.
@@ -665,6 +728,7 @@ def draw_owed_pictures(
         spine=spine,
         preset_id=state.preset_id,
         preset_version=state.preset_version,
+        extra={"objects_only": True} if objects_only else None,
     )
     try:
         terminal = run_unit(
@@ -677,8 +741,10 @@ def draw_owed_pictures(
             deadline_seconds=PICTURE_DEADLINE_SECONDS,
             restart_dead=False,
         )
-    except CommandStopped as exc:
-        if STALE_DRAW_CODE in str(exc):
+    except (CommandStopped, ApiRefused) as exc:
+        if objects_only and (stop := _objects_only_stop(exc, desk, unit)):
+            raise stop from exc
+        if isinstance(exc, CommandStopped) and STALE_DRAW_CODE in str(exc):
             raise StoryChanged(STORY_CHANGED_MESSAGE) from exc
         raise
     _save_desk_json(desk, terminal_name, terminal)
