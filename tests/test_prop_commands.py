@@ -287,6 +287,114 @@ def test_more_than_one_picture_owed_is_priced_and_waits_for_the_yes(
     assert (desk / "ep01" / "plates" / "plate-ep01-2-v1.png").is_file()
 
 
+def _note_only(desk: Path, out: io.StringIO | None = None, **kw: Any) -> Path | None:
+    kw.setdefault("prop", "Wooden Sign")
+    kw.setdefault("note", NOTE)
+    return pc.run_redraw_prop(desk, note_only=True, out=out or io.StringIO(), **kw)
+
+
+def test_note_only_posts_the_note_once_and_draws_and_prices_nothing(
+    desk: Path, api: FakeApi
+) -> None:
+    count = _serve(api)
+    before = load_production(desk)
+    out = io.StringIO()
+
+    assert _note_only(desk, out) is None
+
+    assert out.getvalue().strip() == (
+        "Noted the redraw for Wooden Sign; nothing was drawn. Mark any others, then run "
+        f"`draw-props --desk {desk}` to see the price for drawing them together."
+    )
+    assert api.posted(REDRAW) == [{"spine_version": "v5", "text": NOTE}]
+    assert api.posted(ENROL) == [] and count["enrol"] == 0
+    after = load_production(desk)
+    assert (after.pending, after.attempts, after.drawing_estimates) == (
+        before.pending,
+        before.attempts,
+        before.drawing_estimates,
+    )
+    assert load_series(desk).spend_log == []
+    assert pc.picture_state(api.spine_doc, SIGN_ID) == "stale-redraw-asked"
+
+    again = io.StringIO()
+    assert _note_only(desk, again) is None
+    assert len(api.posted(REDRAW)) == 1, "the same note is not sent twice"
+    assert "already carries this note" in again.getvalue()
+
+
+@pytest.mark.parametrize("flag", ["--confirm-spend", "--fresh"])
+def test_note_only_is_refused_with_confirm_spend_or_fresh(
+    desk: Path, api: FakeApi, flag: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _serve(api)
+
+    code = produce_main(
+        ["redraw-prop", "--desk", str(desk), "--prop", "Wooden Sign", "--note", NOTE]
+        + ["--note-only", flag]
+    )
+
+    assert code == 2
+    assert "cannot be combined" in capsys.readouterr().err
+    assert api.calls == []
+
+
+def test_draw_props_prices_objects_marked_with_note_only(
+    desk: Path, api: FakeApi
+) -> None:
+    from creation import missing_props as mp
+
+    ids = {"prop_a": "Lamp", "prop_b": "Key", "prop_c": "Cup"}
+    api.spine_doc["props"] = [
+        {"prop_id": pid, "name": name, "object_kind": "thing", "creator_notes": []}
+        for pid, name in ids.items()
+    ]
+    api.spine_doc["media_assets"] += [
+        _picture(relation_id=pid, url=f"https://r2.example/{pid}.png") for pid in ids
+    ]
+
+    def redraw(_m: str, path: str, body: dict[str, Any] | None) -> dict[str, Any]:
+        pid = path.split("/props/")[1].split("/")[0]
+        next(c for c in api.spine_doc["props"] if c["prop_id"] == pid)[
+            "creator_notes"
+        ].append({"note_id": "n", "text": (body or {})["text"]})
+        for asset in api.spine_doc["media_assets"]:
+            if asset.get("relation_id") == pid:
+                asset["stale"] = True
+        return api.spine_doc
+
+    for pid in ids:
+        api.routes[("POST", f"/v1/spines/sp1/props/{pid}/redraw")] = redraw
+    api.routes[("GET", "/v1/spines/sp1/story-objects/missing")] = {
+        "objects": [],
+        "pictures_owed": 3,
+        "draw_cost_usd": 0.9,
+    }
+    for name in ids.values():
+        _note_only(desk, prop=name)
+
+    out = io.StringIO()
+    assert mp.run_draw_props(desk, out=out) == []
+
+    said = out.getvalue()
+    assert "3 object picture(s) owed; drawing them costs about $0.90 in all." in said
+    assert "Objects: Lamp, Key, Cup" in said
+    assert "Nothing was drawn. Run again with --confirm-spend to draw." in said
+    assert api.posted(ENROL) == []
+
+    def enrol(_m: str, _p: str, _body: dict[str, Any] | None) -> dict[str, Any]:
+        api.jobs["job_e"] = {"job_id": "job_e", "status": "completed"}
+        for asset in api.spine_doc["media_assets"]:
+            asset["stale"] = False
+            asset["source_job_id"] = f"drawn_{asset['relation_id']}"
+            asset["url"] += "?v2"
+        return {"job_id": "job_e"}
+
+    api.routes[("POST", ENROL)] = enrol
+    mp.run_draw_props(desk, confirm_spend=True, out=io.StringIO())
+    assert len(api.posted(ENROL)) == 1, "the count guard let the yes through"
+
+
 def test_confirm_spend_without_a_shown_price_sends_nothing(
     desk: Path, api: FakeApi
 ) -> None:

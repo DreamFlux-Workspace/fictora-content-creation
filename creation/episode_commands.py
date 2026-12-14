@@ -9168,6 +9168,11 @@ def add_episode_parsers(
         action="store_true",
         help="The human said yes to the total the first run asked about (always needed to draw).",
     )
+    prop_redraw.add_argument(
+        "--note-only",
+        action="store_true",
+        help="Only record the note ($0, draws nothing). Mark several objects, then run one `draw-props`.",
+    )
     prop_keep = sub.add_parser(
         "keep-prop",
         help=(
@@ -9603,6 +9608,7 @@ def dispatch_episode(args: argparse.Namespace) -> int:
                     note=args.note,
                     fresh=args.fresh,
                     confirm_spend=args.confirm_spend,
+                    note_only=args.note_only,
                 )
             else:
                 prop_commands.run_remove_prop(args.desk, prop=args.prop)

@@ -345,6 +345,17 @@ def _price_what(
     return count, usd, what
 
 
+def _post_note(
+    run: Any, spine_id: str | None, spine: Mapping[str, Any], prop_id: str, note: str
+) -> None:
+    """Record ``note`` on the object and mark its picture owed (free). The body is ``{spine_version, text}``."""
+
+    run.post(
+        f"/v1/spines/{spine_id}/props/{quote(prop_id, safe='')}/redraw",
+        {"spine_version": spine["spine_version"], "text": note},
+    )
+
+
 def run_redraw_prop(
     desk: Path,
     *,
@@ -352,6 +363,7 @@ def run_redraw_prop(
     note: str,
     fresh: bool = False,
     confirm_spend: bool = False,
+    note_only: bool = False,
     out: Any = None,
 ) -> Path | None:
     """Correct ONE story object and draw its picture again; nothing current is redrawn.
@@ -388,14 +400,19 @@ def run_redraw_prop(
     confirm_spend
         The human said yes to the printed total (always needed; the first run
         only asks).
+    note_only
+        Only record the note (free): the picture is marked owed and nothing is
+        priced, sent to draw or stored on the desk, so several objects can be
+        marked and drawn together by one ``draw-props``. Not with
+        ``confirm_spend`` or ``fresh``.
     out
         Text stream.
 
     Returns
     -------
     Path | None
-        The new picture, or ``None`` when nothing was drawn (a price stop, or
-        the note was already drawn).
+        The new picture, or ``None`` when nothing was drawn (a price stop, a
+        note only, or the note was already drawn).
 
     Raises
     ------
@@ -404,6 +421,11 @@ def run_redraw_prop(
     """
 
     out = out or sys.stdout
+    if note_only and (confirm_spend or fresh):
+        raise CommandStopped(
+            "--note-only only records the note and draws nothing, so it cannot be combined with "
+            "--confirm-spend or --fresh. Nothing was sent."
+        )
     note = " ".join(note.split())
     if not note:
         raise CommandStopped(
@@ -437,6 +459,20 @@ def run_redraw_prop(
                 + ". Nothing was sent or paid. To change it again, write a different note.",
                 file=out,
             )
+            return None
+        if note_only:
+            if already and now == "stale-redraw-asked":
+                print(
+                    f"{name} already carries this note and is marked for redraw. Nothing was sent.",
+                    file=out,
+                )
+            else:
+                _post_note(run, state.spine_id, spine, prop_id, note)
+                print(
+                    f"Noted the redraw for {name}; nothing was drawn. Mark any others, then run "
+                    f"`draw-props --desk {desk}` to see the price for drawing them together.",
+                    file=out,
+                )
             return None
         cast_owed, props_owed = owed_pictures(spine)
         if prop_id not in {pid for pid, _ in props_owed}:
@@ -480,10 +516,7 @@ def run_redraw_prop(
         )
         if not already or (fresh and now in ("drawn", "approved")):
             # The server's redraw body is ``{spine_version, text}``: --fresh changes only the job key.
-            run.post(
-                f"/v1/spines/{state.spine_id}/props/{quote(prop_id, safe='')}/redraw",
-                {"spine_version": spine["spine_version"], "text": note},
-            )
+            _post_note(run, state.spine_id, spine, prop_id, note)
             spine = run.spine(state.spine_id or "")
         else:
             print(
