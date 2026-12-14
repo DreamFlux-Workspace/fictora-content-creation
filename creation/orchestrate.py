@@ -1633,7 +1633,8 @@ def save_new_object_pictures(
         )
     ]
     plates = _episode_dir(desk, episode) / "plates"
-    saved: list[Path] = refresh_changed_pictures(desk, spine)
+    refresh_changed_pictures(desk, spine)
+    saved: list[Path] = []
     if not new:
         return saved
     with httpx.Client(timeout=120.0) as fetch:

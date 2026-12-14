@@ -146,3 +146,80 @@ def test_a_failed_download_keeps_the_old_file_and_says_so(
 
     assert saved == [] and "not saved" in out.getvalue()
     assert load_sources(desk)["ep01/plates/object-wooden-sign-ep01-v1.png"] == OLD
+
+
+def test_two_objects_with_the_same_file_name_are_not_refreshed(
+    desk: Path, api: FakeApi, fetched: list[str]
+) -> None:
+    record_source(desk, _file(desk), OLD)
+    _serve(api, NEW)
+    api.spine_doc["props"].append(
+        {"prop_id": "prop_other", "name": "wooden  sign", "creator_notes": []}
+    )
+    out = io.StringIO()
+
+    ec.run_spine_refresh(desk, out=out)
+
+    assert fetched == []
+    assert "shares its file name with another object; not refreshed" in out.getvalue()
+
+
+def test_a_query_string_change_is_not_a_new_picture(
+    desk: Path, api: FakeApi, fetched: list[str]
+) -> None:
+    record_source(desk, _file(desk), OLD)
+    _serve(api, OLD + "?sig=2")
+
+    ec.run_spine_refresh(desk, out=io.StringIO())
+
+    assert fetched == []
+
+
+def test_at_most_twenty_pictures_are_refreshed_per_run(
+    desk: Path, api: FakeApi, fetched: list[str]
+) -> None:
+    cards, assets = [], []
+    for n in range(22):
+        cards.append({"prop_id": f"p{n}", "name": f"Thing {n}", "creator_notes": []})
+        assets.append(
+            {"relation_type": "prop", "relation_id": f"p{n}", "kind": "still",
+             "url": f"https://r2.example/new-{n}.png", "stale": False}
+        )  # fmt: skip
+        record_source(desk, _file(desk, f"object-thing-{n}-ep01-v1.png"), OLD)
+    api.spine_doc["props"] = cards
+    api.spine_doc["media_assets"] += assets
+    out = io.StringIO()
+
+    ec.run_spine_refresh(desk, out=out)
+
+    assert len(fetched) == 20 and "…more changed pictures; run again" in out.getvalue()
+
+
+def test_an_unwritable_record_is_said_not_swallowed(
+    desk: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (desk / "api").mkdir(exist_ok=True)
+    monkeypatch.setattr(
+        picture_refresh.os, "replace", lambda *_a: (_ for _ in ()).throw(OSError("ro"))
+    )
+    out = io.StringIO()
+
+    record_source(desk, _file(desk), OLD, out=out)
+
+    assert "could not note where" in out.getvalue()
+
+
+def test_a_crash_in_the_refresh_never_fails_the_command(
+    desk: Path, api: FakeApi, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _serve(api, NEW)
+
+    def boom(*_a: Any, **_k: Any) -> Any:
+        raise ValueError("odd spine")
+
+    monkeypatch.setattr(picture_refresh, "prop_cards", boom)
+    out = io.StringIO()
+
+    ec.run_spine_refresh(desk, out=out)
+
+    assert "pictures not refreshed (odd spine)" in out.getvalue()

@@ -180,7 +180,7 @@ def _error_code(body: Any) -> str:
 
 
 def run_props(desk: Path, *, out: Any = None) -> list[dict[str, str]]:
-    """List the story's objects: name, id, where the picture stands, the local file. Free, read-only.
+    """List the story's objects: name, id, where the picture stands, the local file. Costs nothing, but saves a picture the server has changed.
 
     Parameters
     ----------
