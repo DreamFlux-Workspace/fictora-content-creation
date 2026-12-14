@@ -63,3 +63,17 @@ def test_episode_is_refused_for_a_gate_other_than_pitch_or_board(
 
     assert code == 2
     assert "--episode is for --gate pitch or --gate board" in capsys.readouterr().err
+
+
+def test_episode_zero_is_refused_never_the_current_episode(
+    desk: Path, api: FakeApi, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _episode_1_redrawn(desk, api)
+    set_phase(desk, "wait_board", episode_ordinal=2)
+
+    code = produce_main(
+        ["approve", "--desk", str(desk), "--gate", "board", "--episode", "0"]
+    )
+
+    assert code == 2 and "--episode is 1 or more" in capsys.readouterr().err
+    assert api.posted(EPISODE_1) == [] and api.posted(EPISODE_2) == []

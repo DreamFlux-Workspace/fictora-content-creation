@@ -3531,8 +3531,10 @@ def reapprove_boards(
 
     desk = desk.expanduser().resolve()
     state = load_production(desk)
+    if episode is not None and episode < 1:
+        raise ValueError("--episode is 1 or more")
     current = state.episode_ordinal
-    ep = episode or current
+    ep = episode if episode is not None else current
     if ep == current and state.phase in _BEFORE_BOARDS:
         raise RuntimeError(
             f"no board drawn for episode {ep} yet (phase {state.phase}): nothing to approve. "
