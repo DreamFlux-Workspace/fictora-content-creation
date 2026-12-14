@@ -47,7 +47,7 @@ from creation.new_cast import (
 )
 from creation.desk_media_urls import (
     board_urls_for_episode,
-    cast_plate_urls,
+    cast_plate_pairs,
     drawn_cast_rows,
 )
 from creation.film_spend import cost_lines, read_kit_spend
@@ -2161,13 +2161,13 @@ def run_step(
             object_paths: list[str] = []
             fetch = httpx.Client(timeout=120.0)
             try:
-                for index, url in enumerate(
-                    cast_plate_urls(spine, api_dir, only=owing), start=1
+                for index, (cast_id, url) in enumerate(
+                    cast_plate_pairs(spine, api_dir, only=owing), start=1
                 ):
                     path = download_to_versioned(
                         fetch, url, ep_dir / "plates", f"plate-ep{ep:02d}-{index}"
                     )
-                    record_source(desk, path, url)
+                    record_source(desk, path, url, owner=cast_id)
                     paths.append(str(path))
                 # Each story object's picture waiting for the yes, beside the plates.
                 for stem, url in object_picture_urls(

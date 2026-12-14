@@ -728,7 +728,7 @@ def _save_pictures(
                     plates,
                     f"plate-ep{plates_ep:02d}-{order.index(cast_id) + 1}",
                 )
-                record_source(desk, saved[cast_id], url)
+                record_source(desk, saved[cast_id], url, owner=cast_id)
     finally:
         fetch.close()
     return saved

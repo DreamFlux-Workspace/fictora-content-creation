@@ -53,28 +53,45 @@ def _key(desk: Path, path: Path) -> str:
         return path.as_posix()
 
 
-def load_sources(desk: Path) -> dict[str, str]:
-    """The URL each saved picture came from, by desk-relative file path; empty when none is noted."""
-
+def _load_raw(desk: Path) -> dict[str, dict[str, str]]:
     try:
         data = json.loads(_sources_path(desk).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
-    return {str(k): str(v) for k, v in data.items()} if isinstance(data, dict) else {}
+    if not isinstance(data, dict):
+        return {}
+    rows: dict[str, dict[str, str]] = {}
+    for key, value in data.items():
+        if isinstance(value, dict) and value.get("url"):
+            rows[str(key)] = {k: str(v) for k, v in value.items() if v}
+        elif isinstance(value, str):
+            rows[str(key)] = {"url": value}
+    return rows
+
+
+def load_sources(desk: Path) -> dict[str, str]:
+    """The URL each saved picture came from, by desk-relative file path; empty when none is noted."""
+
+    return {key: row["url"] for key, row in _load_raw(desk).items()}
 
 
 def record_source(
-    desk: Path, path: Path, url: str, *, out: TextIO | None = None
+    desk: Path,
+    path: Path,
+    url: str,
+    *,
+    owner: str | None = None,
+    out: TextIO | None = None,
 ) -> None:
-    """Note that ``path`` was saved from ``url``; a desk that cannot write the note says so once and goes without it."""
+    """Note that ``path`` was saved from ``url`` (and for whom, a cast id); a desk that cannot write the note says so and goes without it."""
 
-    sources = load_sources(desk)
-    sources[_key(desk, path)] = url
+    rows = _load_raw(desk)
+    rows[_key(desk, path)] = {"url": url, **({"owner": owner} if owner else {})}
     target = _sources_path(desk)
     part = target.with_name(f".{target.name}.{uuid.uuid4().hex}.part")
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
-        part.write_text(json.dumps(sources, indent=2, sort_keys=True), encoding="utf-8")
+        part.write_text(json.dumps(rows, indent=2, sort_keys=True), encoding="utf-8")
         os.replace(part, target)
     except OSError as exc:
         part.unlink(missing_ok=True)
@@ -83,6 +100,35 @@ def record_source(
             "the next refresh may save it again",
             file=out or sys.stderr,
         )
+
+
+def _plate_files(desk: Path, cast_id: str, index: int) -> list[Path]:
+    """The desk's plates of one character: the files noted for that id; else, for a desk with no note, the
+    files of the first plates folder under the full-cast number it was drawn with. Never another episode's slot."""
+
+    rows = _load_raw(desk)
+    noted = [
+        path
+        for key, row in rows.items()
+        if row.get("owner") == cast_id and (path := desk / key).is_file()
+    ]
+    if noted:
+        return noted
+    home = next(
+        (
+            folder
+            for folder in sorted(desk.glob("ep[0-9][0-9]/plates"))
+            if any(folder.glob("plate-ep*-v*.png"))
+        ),
+        None,
+    )
+    if home is None:
+        return []
+    return [
+        path
+        for path in home.glob(f"plate-ep[0-9][0-9]-{index}-v*.*")
+        if path.is_file() and _key(desk, path) not in rows
+    ]
 
 
 def _newest(files: list[Path]) -> Path | None:
@@ -105,7 +151,13 @@ def _changed(
 
 
 def _save_next(
-    desk: Path, fetch: httpx.Client, newest: Path, url: str, name: str, out: TextIO
+    desk: Path,
+    fetch: httpx.Client,
+    newest: Path,
+    url: str,
+    name: str,
+    out: TextIO,
+    owner: str | None,
 ) -> Path | None:
     stem = re.sub(r"-v\d+$", "", newest.stem)
     try:
@@ -117,7 +169,7 @@ def _save_next(
             file=out,
         )
         return None
-    record_source(desk, path, url, out=out)
+    record_source(desk, path, url, owner=owner, out=out)
     print(f"{name}: the server's picture changed; saved {path}", file=out)
     return path
 
@@ -157,7 +209,7 @@ def _refresh(desk: Path, spine: Mapping[str, Any], out: TextIO) -> list[Path]:
         The new files.
     """
 
-    jobs: list[tuple[str, list[Path], Mapping[str, Any]]] = []
+    jobs: list[tuple[str, list[Path], Mapping[str, Any], str | None]] = []
     props = _assets(spine, "prop")
     cards = prop_cards(spine)
     stems = [object_slug(card) for card in cards]
@@ -178,22 +230,20 @@ def _refresh(desk: Path, spine: Mapping[str, Any], out: TextIO) -> list[Path]:
             for p in desk.glob(f"ep[0-9][0-9]/plates/{stem}-ep[0-9][0-9]-v*.*")
             if p.is_file()
         ]
-        jobs.append((str(card.get("name") or card["prop_id"]), files, asset))
+        jobs.append((str(card.get("name") or card["prop_id"]), files, asset, None))
     cast = _assets(spine, "cast_card")
     for index, row in enumerate(drawn_cast_rows(dict(spine)), start=1):
         asset = cast.get(str(row["cast_id"]))
         if asset is None:
             continue
-        files = [
-            p
-            for p in desk.glob(f"ep[0-9][0-9]/plates/plate-ep[0-9][0-9]-{index}-v*.*")
-            if p.is_file()
-        ]
-        jobs.append((str(row.get("name") or row["cast_id"]), files, asset))
+        files = _plate_files(desk, str(row["cast_id"]), index)
+        jobs.append(
+            (str(row.get("name") or row["cast_id"]), files, asset, str(row["cast_id"]))
+        )
     saved: list[Path] = []
     fetch: httpx.Client | None = None
     try:
-        for name, files, asset in jobs:
+        for name, files, asset, owner in jobs:
             newest = _newest(files)
             url = str(asset["url"])
             if newest is None or not _changed(desk, newest, url, asset):
@@ -202,7 +252,9 @@ def _refresh(desk: Path, spine: Mapping[str, Any], out: TextIO) -> list[Path]:
                 print("…more changed pictures; run again", file=out)
                 break
             fetch = fetch or httpx.Client(timeout=120.0)
-            if (path := _save_next(desk, fetch, newest, url, name, out)) is not None:
+            if (
+                path := _save_next(desk, fetch, newest, url, name, out, owner)
+            ) is not None:
                 saved.append(path)
     finally:
         if fetch is not None:

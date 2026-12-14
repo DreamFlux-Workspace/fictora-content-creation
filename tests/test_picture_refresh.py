@@ -114,7 +114,7 @@ def test_a_changed_cast_plate_url_saves_the_next_version(
     desk: Path, api: FakeApi, fetched: list[str]
 ) -> None:
     plate = _file(desk, "plate-ep01-1-v1.png")
-    record_source(desk, plate, "https://r2.example/old-hana.png")
+    record_source(desk, plate, "https://r2.example/old-hana.png", owner="cast_hana")
     for asset in api.spine_doc["media_assets"]:
         if asset.get("relation_id") == "cast_hana":
             asset["url"] = "https://r2.example/hana.png"
@@ -223,3 +223,83 @@ def test_a_crash_in_the_refresh_never_fails_the_command(
     ec.run_spine_refresh(desk, out=out)
 
     assert "pictures not refreshed (odd spine)" in out.getvalue()
+
+
+def _two_episode_cast(api: FakeApi, desk: Path) -> tuple[Path, Path]:
+    api.spine_doc["cast"] = [
+        {"cast_id": "cast_hana", "name": "Hana"},
+        {"cast_id": "cast_ren", "name": "Ren"},
+    ]
+    api.spine_doc["media_assets"] = [
+        {"relation_type": "cast_card", "relation_id": "cast_hana", "url": "https://r2.example/ann.png"},
+        {"relation_type": "cast_card", "relation_id": "cast_ren", "url": "https://r2.example/cy.png"},
+    ]  # fmt: skip
+    ann = _file(desk, "plate-ep01-1-v1.png")
+    cy = desk / "ep02" / "plates" / "plate-ep02-1-v1.png"
+    cy.parent.mkdir(parents=True)
+    cy.write_bytes(png_bytes(6))
+    record_source(desk, ann, "https://r2.example/ann.png", owner="cast_hana")
+    record_source(desk, cy, "https://r2.example/cy.png", owner="cast_ren")
+    return ann, cy
+
+
+def _url_of(api: FakeApi, cast_id: str, url: str) -> None:
+    for asset in api.spine_doc["media_assets"]:
+        if asset["relation_id"] == cast_id:
+            asset["url"] = url
+
+
+def test_a_later_episodes_plate_never_mixes_up_with_the_first_episodes(
+    desk: Path, api: FakeApi, fetched: list[str]
+) -> None:
+    _two_episode_cast(api, desk)
+
+    _url_of(api, "cast_hana", "https://r2.example/ann.png?sig=2")
+    ec.run_spine_refresh(desk, out=io.StringIO())
+    assert fetched == [], "a query-only change is the same picture"
+
+    _url_of(api, "cast_hana", "https://r2.example/ann-new.png")
+    ec.run_spine_refresh(desk, out=io.StringIO())
+    assert fetched == ["https://r2.example/ann-new.png"]
+    assert (desk / "ep01" / "plates" / "plate-ep01-1-v2.png").is_file()
+    assert not (desk / "ep02" / "plates" / "plate-ep02-1-v2.png").exists()
+
+    _url_of(api, "cast_ren", "https://r2.example/cy-new.png")
+    ec.run_spine_refresh(desk, out=io.StringIO())
+    assert fetched[-1] == "https://r2.example/cy-new.png"
+    assert (desk / "ep02" / "plates" / "plate-ep02-1-v2.png").is_file()
+    assert not (desk / "ep01" / "plates" / "plate-ep01-1-v3.png").exists()
+
+
+def test_a_cast_plate_with_no_note_is_never_guessed_in_another_episodes_slot(
+    desk: Path, api: FakeApi, fetched: list[str]
+) -> None:
+    _two_episode_cast(api, desk)
+    (desk / "api" / "picture-sources.json").unlink()
+    _url_of(api, "cast_ren", "https://r2.example/cy-new.png")
+    api.spine_doc["media_assets"][1]["superseded_urls"] = ["https://r2.example/cy.png"]
+
+    ec.run_spine_refresh(desk, out=io.StringIO())
+
+    assert fetched == [], "Cy's file is in ep02, not the first plates folder: skipped"
+
+
+def test_two_current_assets_for_one_character_use_the_last_everywhere(
+    desk: Path, api: FakeApi, fetched: list[str]
+) -> None:
+    from creation.desk_media_urls import cast_plate_urls
+
+    _two_episode_cast(api, desk)
+    api.spine_doc["media_assets"].insert(
+        0,
+        {"relation_type": "cast_card", "relation_id": "cast_hana", "url": "https://r2.example/ann-first.png"},
+    )  # fmt: skip
+    _url_of(api, "cast_hana", "https://r2.example/ann.png")
+    api.spine_doc["media_assets"][0]["url"] = "https://r2.example/ann-first.png"
+
+    assert cast_plate_urls(api.spine_doc, desk / "ep01" / "api")[0] == (
+        "https://r2.example/ann.png"
+    )
+    ec.run_spine_refresh(desk, out=io.StringIO())
+    ec.run_spine_refresh(desk, out=io.StringIO())
+    assert fetched == [], "the last asset is the current one, so nothing is saved"

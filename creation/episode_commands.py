@@ -7127,7 +7127,7 @@ def run_redraw_plate_with_note(
             path = _orchestrate.download_to_versioned(
                 fetch, url, folder, f"plate-ep{ep:02d}-{index}"
             )
-            record_source(desk, path, url)
+            record_source(desk, path, url, owner=cast_id)
         finally:
             fetch.close()
     finally:
