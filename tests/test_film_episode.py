@@ -12,7 +12,8 @@ import pytest
 
 from conftest import set_phase, turbo_take_usd
 from creation import episode_commands, orchestrate
-from creation.episode_commands import CommandStopped, run_film
+from creation.episode_commands import CommandStopped, boards_waiting_line, run_film
+from creation.harness.http_util import ApiRefused
 from creation.harness import stages_gated as stages
 from creation.harness.raw_video import set_index_of
 from creation.ops.floor import (
@@ -272,7 +273,38 @@ def test_a_second_render_needs_a_cause_and_try_again_is_not_one(
     assert api30.posted(ESTIMATE) == [] and api30.posted(VIDEO) == []
 
 
-def test_a_take_is_filmed_only_from_an_approved_board(
+def test_film_asks_the_server_which_boards_wait_never_the_desk(
+    desk30: Path, api30: FakeApi
+) -> None:
+    api30.routes[("POST", ESTIMATE)] = {
+        "cost_estimate": {"total_usd": "2.40", "takes": 2},
+        "boards_waiting": [
+            {
+                "episode_ordinal": 1,
+                "set_index": 2,
+                "asset_id": "a",
+                "review_state": "pending",
+                "stale": False,
+            },
+            {
+                "episode_ordinal": 1,
+                "set_index": 1,
+                "asset_id": "b",
+                "review_state": "approved",
+                "stale": True,
+            },
+        ],
+    }
+
+    with pytest.raises(CommandStopped) as stopped:
+        run_film(desk30, episode=1)
+
+    assert "ep01 t2 (pending), ep01 t1 (redrawn)" in str(stopped.value)
+    assert "--gate board --episode 1" in str(stopped.value)
+    assert api30.posted(VIDEO) == []
+
+
+def test_a_board_the_server_approved_films_though_the_desk_never_recorded_its_yes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     path = init_series_desk(tmp_path, "Closing Time", band="30s", episode_count=2)
@@ -280,12 +312,65 @@ def test_a_take_is_filmed_only_from_an_approved_board(
     state.spine_id = "sp1"
     save_production(path, state)
     fake = FakeApi(path / "ep02" / "api", spine=spine_fixture())
+    fake.routes[("POST", ESTIMATE)] = {
+        "cost_estimate": {"total_usd": "1.20", "takes": 1}
+    }
     monkeypatch.setattr(episode_commands, "_open_run", lambda _desk, _state: fake)
 
-    with pytest.raises(CommandStopped, match="no human yes on the board"):
-        run_film(path, episode=2, take_id="t1")
+    priced = run_film(path, episode=2, take_id="t1")
 
-    assert fake.posted(VIDEO) == [] and fake.posted(ESTIMATE) == []
+    assert "1.20" in priced
+    assert len(fake.posted(ESTIMATE)) == 1 and fake.posted(VIDEO) == []
+
+
+def test_a_malformed_waiting_board_is_skipped_never_a_crash() -> None:
+    line = boards_waiting_line(
+        [
+            {"set_index": 1},
+            {"episode_ordinal": "2"},
+            "x",
+            {"episode_ordinal": 3, "set_index": None},
+        ],
+        desk=Path("/d"),
+    )
+
+    assert line is not None and "ep03 a take (pending)" in line and "ep02" not in line
+    assert boards_waiting_line(None, desk=Path("/d")) is None
+
+
+def test_a_confirmed_film_the_server_refuses_for_boards_names_the_approve_command(
+    desk30: Path, api30: FakeApi
+) -> None:
+    _filmed_once(desk30)
+    api30.routes[("POST", ESTIMATE)] = {"cost_estimate": {"total_usd": "1.20"}}
+    run_film(desk30, episode=2, take_id="t2", cause=CAUSE)
+    _take_two_of_episode_two(api30)
+    body = {
+        "error": {
+            "code": "boards_not_approved_for_generation",
+            "message": "pilot episode storyboards not approved for generation: 2",
+            "details": {
+                "episode_ordinals": [2],
+                "boards": [
+                    {
+                        "episode_ordinal": 2,
+                        "set_index": 2,
+                        "asset_id": "a",
+                        "review_state": "pending",
+                    }
+                ],
+            },
+        }
+    }
+    api30.routes[("POST", VIDEO)] = ApiRefused(
+        "HTTP 422 boards_not_approved_for_generation", status=422, body=body
+    )
+
+    with pytest.raises(CommandStopped) as stopped:
+        run_film(desk30, episode=2, take_id="t2", cause=CAUSE, confirm_spend=True)
+
+    assert "ep02 t2 (pending)" in str(stopped.value)
+    assert "--gate board --episode 2" in str(stopped.value)
 
 
 # --- Film take K of episode N -----------------------------------------------------------------------

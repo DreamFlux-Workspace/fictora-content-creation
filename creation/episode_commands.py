@@ -7758,16 +7758,6 @@ def _run_film(
     cfg = load_production_config(desk)
     take_ids, take_index, key = _film_scope(desk, episode=episode, take_id=take_id)
     slot = episode_by_ordinal(load_series(desk), episode)
-    no_yes = [
-        take.take_id
-        for take in slot.takes
-        if take.take_id in take_ids and take.board.status != "approved"
-    ]
-    if no_yes:
-        raise CommandStopped(
-            f"ep{episode:02d} {', '.join(no_yes)}: no human yes on the board yet (`approve --gate board`); "
-            "a take is filmed only from an approved board"
-        )
     filmed_before = any(
         take.filmed_count for take in slot.takes if take.take_id in take_ids
     )
@@ -7902,6 +7892,9 @@ def _run_film(
             if hold is not None:
                 _note(desk, episode, f"film {what} waiting on voices, nothing charged")
                 raise CommandStopped(hold) from None
+            boards = _boards_refusal_line(getattr(exc, "body", None), desk=desk)
+            if boards is not None:
+                raise CommandStopped(boards) from None
             message = (
                 exc.code if isinstance(exc.code, str) else api_error_text(exc.code)
             )
@@ -8132,6 +8125,67 @@ def refilm_recap_lines(estimate: Mapping[str, Any]) -> list[str]:
     return [recap.strip()] if isinstance(recap, str) and recap.strip() else []
 
 
+def _ordinal(value: Any) -> int | None:
+    return value if isinstance(value, int) and value >= 1 else None
+
+
+def boards_waiting_line(boards: Any, *, desk: Path) -> str | None:
+    """Say which boards the server holds filming for, and how to give each episode its yes.
+
+    The server holds board approval; the desk's own record is never asked. ``boards`` is the price's
+    ``boards_waiting`` or a ``boards_not_approved_for_generation`` refusal's ``details.boards``.
+
+    Parameters
+    ----------
+    boards
+        The server's list of waiting boards.
+    desk
+        The desk, for the approve command.
+
+    Returns
+    -------
+    str | None
+        One line naming each waiting board and the approve command per episode, or ``None`` when none waits
+        (or the server is older than ``boards_waiting``: its film refusal then says the same).
+    """
+
+    rows = [
+        (episode, _ordinal(row.get("set_index")), row)
+        for row in (boards if isinstance(boards, list) else [])
+        if isinstance(row, Mapping)
+        and (episode := _ordinal(row.get("episode_ordinal"))) is not None
+    ]
+    if not rows:
+        return None
+    named = ", ".join(
+        f"ep{episode:02d} {f't{take}' if take else 'a take'} "
+        f"({'redrawn' if row.get('stale') else row.get('review_state') or 'pending'})"
+        for episode, take, row in rows
+    )
+    commands = "; ".join(
+        f"`fictora-produce approve --desk {desk} --gate board --episode {n}`"
+        for n in sorted({episode for episode, _take, _row in rows})
+    )
+    return f"the server holds these boards without a yes: {named}. Look at them, then {commands}. Nothing was filmed."
+
+
+def _boards_refusal_line(body: Any, *, desk: Path) -> str | None:
+    error = (
+        body.get("error")
+        if isinstance(body, Mapping) and isinstance(body.get("error"), Mapping)
+        else body
+    )
+    if (
+        not isinstance(error, Mapping)
+        or error.get("code") != "boards_not_approved_for_generation"
+    ):
+        return None
+    details = error.get("details")
+    return boards_waiting_line(
+        details.get("boards") if isinstance(details, Mapping) else None, desk=desk
+    )
+
+
 def _price_film(
     desk: Path,
     state: ProductionState,
@@ -8154,6 +8208,9 @@ def _price_film(
         reroll_take_index=take_index,
     )
     _save_desk_json(desk, f"film-{key}-estimate", estimate)
+    waiting = boards_waiting_line(estimate.get("boards_waiting"), desk=desk)
+    if waiting:
+        raise CommandStopped(waiting)
     spine = run.spine(state.spine_id or "")
     follow_story_lane(state, spine)
     state.remember_server_lane(server_lane(estimate), label=server_lane_label(estimate))
@@ -9717,6 +9774,7 @@ __all__ = [
     "CommandStopped",
     "EditRefused",
     "add_episode_parsers",
+    "boards_waiting_line",
     "change_items",
     "edit_verdict",
     "admitted_job_id",

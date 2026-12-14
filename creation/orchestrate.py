@@ -3488,7 +3488,11 @@ def _newest_board(desk: Path, episode: int, take_id: str) -> Path | None:
 
 
 def reapprove_boards(
-    desk: Path, *, path: Path | None = None, accept_dim: bool = False
+    desk: Path,
+    *,
+    path: Path | None = None,
+    accept_dim: bool = False,
+    episode: int | None = None,
 ) -> StepResult:
     """Send the board approval to the server again: a board redrawn after its yes, on a desk past the gate.
 
@@ -3510,6 +3514,9 @@ def reapprove_boards(
         The board file the human looked at (one-take episodes; default each take's newest board).
     accept_dim
         Kept for older servers.
+    episode
+        The episode whose boards the human looked at (default the desk's current one): an earlier
+        episode's redrawn boards on a desk written ahead.
 
     Returns
     -------
@@ -3524,8 +3531,9 @@ def reapprove_boards(
 
     desk = desk.expanduser().resolve()
     state = load_production(desk)
-    ep = state.episode_ordinal
-    if state.phase in _BEFORE_BOARDS:
+    current = state.episode_ordinal
+    ep = episode or current
+    if ep == current and state.phase in _BEFORE_BOARDS:
         raise RuntimeError(
             f"no board drawn for episode {ep} yet (phase {state.phase}): nothing to approve. "
             "Next: fictora-produce step."
@@ -3533,7 +3541,7 @@ def reapprove_boards(
     slot = episode_by_ordinal(load_series(desk), ep)
     images: dict[str, Path] = {}
     for take in slot.takes:
-        stored = state.board_paths.get(take.take_id)
+        stored = state.board_paths.get(take.take_id) if ep == current else None
         image = (
             _newest_board(desk, ep, take.take_id)
             or (desk / stored if stored else None)
@@ -3569,7 +3577,7 @@ def reapprove_boards(
     )
     follow = (
         "Next: film the take again if the redraw was for it (`fictora-produce film … --cause …`)."
-        if state.phase in ("ready_video", "complete")
+        if ep != current or state.phase in ("ready_video", "complete")
         else "Next: fictora-produce step."
     )
     return StepResult(
@@ -3587,13 +3595,15 @@ def approve_gate(
     path: Path | None = None,
     accept_dim: bool | None = None,
     again: bool = False,
+    episode: int | None = None,
 ) -> StepResult:
     """Record a human gate and run the matching API approve when needed.
 
     ``again`` sends the plates approval again outside ``wait_plates``
     (:func:`reapprove_plates`). A board yes outside ``wait_board`` (a board
     redrawn after its yes, on a desk past the board gate, even ``complete``),
-    or with ``again``, goes to the server too: :func:`reapprove_boards`.
+    with ``again``, or for an ``episode`` other than the desk's current one
+    (a desk written ahead), goes to the server too: :func:`reapprove_boards`.
     """
 
     if again and gate not in ("plates", "board"):
@@ -3602,8 +3612,11 @@ def approve_gate(
         return reapprove_plates(desk, path=path)
     desk = desk.expanduser().resolve()
     state = load_production(desk)
-    if gate == "board" and (again or state.phase != "wait_board"):
-        return reapprove_boards(desk, path=path, accept_dim=bool(accept_dim))
+    other = episode is not None and episode != state.episode_ordinal
+    if gate == "board" and (again or other or state.phase != "wait_board"):
+        return reapprove_boards(
+            desk, path=path, accept_dim=bool(accept_dim), episode=episode
+        )
     run = _open_run(desk, state)
     ep = state.episode_ordinal
 
