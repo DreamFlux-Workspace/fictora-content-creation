@@ -873,6 +873,11 @@ def _run_command(args: argparse.Namespace) -> int:
         if args.command == "approve":
             if args.url is not None:
                 raise ValueError("--url is for --gate look only")
+            print(
+                f"[approve] Checking the server for the {args.gate} gate…",
+                file=sys.stderr,
+                flush=True,
+            )
             result = approve_gate(
                 args.desk,
                 gate=args.gate,

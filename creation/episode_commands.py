@@ -7715,6 +7715,7 @@ def run_film(
         )
     if confirm_spend:
         _hold_for_pitch(desk, "film --confirm-spend", episode=episode)
+    print("[film] Checking the server…", file=sys.stderr, flush=True)
     desk, state, run = _desk_session(desk)
     if episode != state.episode_ordinal:
         run.client.close()
@@ -7823,6 +7824,9 @@ def _run_film(
     elif trial is False:
         print(stages.SINGLE_FRAME_START_OFF_NOTE, file=out)
     server_style = server_caption_style(cfg)
+    print(
+        "[film] Building the film request with the server…", file=sys.stderr, flush=True
+    )
     body = stages.video_request_body(
         run,
         spine=spine,
@@ -7867,6 +7871,7 @@ def _run_film(
             file=sys.stderr,
         )
     else:
+        print("[film] Sending the film to the server…", file=sys.stderr, flush=True)
         try:
             job = stages.post_video_generation(
                 run, body, idempotency_key=str(pending["key"]), episode=episode
