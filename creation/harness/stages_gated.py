@@ -701,13 +701,12 @@ _BOARDS_JOB_PREFIX = "job_boards_"
 def _require_boards_run(job: dict[str, Any], *, episode: int) -> None:
     job_id = str(job.get("job_id", ""))
     episodes_covered = job.get("episode_count")
-    is_boards_run = job_id.startswith(_BOARDS_JOB_PREFIX)
-    count_unknown = not isinstance(episodes_covered, int)
-    if is_boards_run and (count_unknown or episodes_covered >= episode):
+    too_few = isinstance(episodes_covered, int) and episodes_covered < episode
+    if job_id.startswith(_BOARDS_JOB_PREFIX) and not too_few:
         return
     raise SystemExit(
-        f"A film is running on this story (job {job_id}); "
-        f"draw episode {episode}'s boards after it."
+        f"Another run is open on this story (job {job_id}), not episode {episode}'s boards; "
+        f"draw episode {episode}'s boards after it finishes."
     )
 
 

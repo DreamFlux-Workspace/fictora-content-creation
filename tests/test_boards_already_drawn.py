@@ -87,8 +87,8 @@ def test_a_film_handed_back_for_the_boards_stops_with_no_poll_and_nothing_booked
         orchestrate.run_step(desk, confirm_spend=True)
 
     assert str(stopped.value) == (
-        "A film is running on this story (job job_video_9); "
-        "draw episode 1's boards after it."
+        "Another run is open on this story (job job_video_9), not episode 1's boards; "
+        "draw episode 1's boards after it finishes."
     )
     assert api.polled == [] and _board_spend(desk) == []
     assert len(api.posted(ENROL)) == 1
@@ -105,7 +105,26 @@ def test_a_boards_run_covering_the_episode_is_polled(desk: Path, api: FakeApi) -
 def test_a_boards_run_with_too_few_episodes_stops(desk: Path, api: FakeApi) -> None:
     _enrol_answers(desk, api, {"job_id": "job_boards_7", "episode_count": 0})
 
-    with pytest.raises(SystemExit, match="draw episode 1's boards after it"):
+    with pytest.raises(SystemExit, match="draw episode 1's boards after it finishes"):
         orchestrate.run_step(desk, confirm_spend=True)
 
     assert api.polled == [] and _board_spend(desk) == []
+
+
+def test_a_single_board_redraw_handed_back_stops(desk: Path, api: FakeApi) -> None:
+    _enrol_answers(desk, api, {"job_id": "job_board_regen_4", "episode_count": 1})
+
+    with pytest.raises(SystemExit, match="job job_board_regen_4"):
+        orchestrate.run_step(desk, confirm_spend=True)
+
+    assert api.polled == [] and _board_spend(desk) == []
+
+
+def test_a_boards_run_without_an_episode_count_is_polled(
+    desk: Path, api: FakeApi
+) -> None:
+    _enrol_answers(desk, api, {"job_id": "job_boards_7"})
+
+    result = orchestrate.run_step(desk, confirm_spend=True)
+
+    assert api.polled == [("job_boards_7", True)] and result.phase == "wait_board"
