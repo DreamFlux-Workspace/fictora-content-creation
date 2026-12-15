@@ -35,6 +35,15 @@ PROVIDER_SPEC_SEGMENT = "/provider-spec"
 #: moved on. 3 s is still slower than the app, which reads the same job routes every 2 s.
 JOB_POLL_SECONDS = 3.0
 
+#: The server's API description: read once per session, never retried.
+OPENAPI_PATH = "/openapi.json"
+
+#: The most the whole API description may take to arrive; past it the deploy reads as unknown.
+OPENAPI_DEADLINE_SECONDS = 30.0
+
+#: The most a connection to the server may take to open.
+CONNECT_TIMEOUT_SECONDS = 15.0
+
 
 class DramaApiRunSession:
     """One production drama API walk with JSON artefacts and JSONL run log."""
@@ -82,8 +91,11 @@ class DramaApiRunSession:
         self.prefix = idempotency_prefix or f"create-flow-{uuid.uuid4().hex[:8]}"
         self.poll_interval_seconds = poll_interval_seconds
         self._log_name = log_name
-        self.client = httpx.Client(timeout=client_timeout)
+        self.client = httpx.Client(
+            timeout=httpx.Timeout(client_timeout, connect=CONNECT_TIMEOUT_SECONDS)
+        )
         self.sleep = sleep
+        self._openapi: tuple[int, Any] | None = None
 
     def url(self, path: str) -> str:
         """Join a drama API path against the configured base URL.
@@ -202,13 +214,46 @@ class DramaApiRunSession:
         -------
         tuple[int, Any]
             HTTP status and the parsed JSON body (text when it is not JSON).
+            :data:`OPENAPI_PATH` is read once per session (``attempts`` and
+            ``timeout`` do not apply); ``(0, None)`` when it did not arrive.
         """
+        if path == OPENAPI_PATH:
+            if self._openapi is None:
+                self._openapi = self._read_openapi()
+            return self._openapi
         response = self._read(path, attempts=attempts, timeout=timeout)
         try:
             body: Any = response.json()
         except ValueError:
             body = response.text
         return response.status_code, body
+
+    def _read_openapi(self) -> tuple[int, Any]:
+        """Read the API description once within :data:`OPENAPI_DEADLINE_SECONDS`; ``(0, None)`` when it does not arrive."""
+
+        ends_at = time.monotonic() + OPENAPI_DEADLINE_SECONDS
+        try:
+            with self.client.stream(
+                "GET",
+                self.url(OPENAPI_PATH),
+                headers=self.headers(read=True),
+                timeout=httpx.Timeout(10.0, connect=CONNECT_TIMEOUT_SECONDS),
+            ) as response:
+                chunks: list[bytes] = []
+                # httpx's read timeout is per read: a trickle never trips it.
+                for chunk in response.iter_bytes():
+                    if time.monotonic() > ends_at:
+                        self.emit("openapi_unreadable", reason="deadline")
+                        return 0, None
+                    chunks.append(chunk)
+                status = response.status_code
+        except httpx.HTTPError as exc:
+            self.emit("openapi_unreadable", reason=type(exc).__name__)
+            return 0, None
+        try:
+            return status, json.loads(b"".join(chunks))
+        except ValueError:
+            return status, None
 
     def post(
         self, path: str, body: dict[str, Any], *, idempotency_key: str | None = None
