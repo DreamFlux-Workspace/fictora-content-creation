@@ -544,6 +544,245 @@ def test_draw_props_refuses_while_cast_pictures_are_owed_too(
     assert api.posted(ENROL) == []
 
 
+def _owes_portrait(api: FakeApi, *, first: int | None) -> None:
+    entry: dict[str, Any] = {
+        "cast_id": "cast_kai",
+        "name": "Kai",
+        "reason": "plate_missing",
+    }
+    if first is not None:
+        entry["first_episode_ordinal"] = first
+    api.spine_doc["cast_pictures_owed"] = [entry]
+
+
+def test_draw_props_sends_objects_only_and_the_price_it_showed(
+    desk: Path, api: FakeApi
+) -> None:
+    _owed_story(api)
+    mp.run_draw_props(desk, out=io.StringIO())
+
+    mp.run_draw_props(desk, confirm_spend=True, out=io.StringIO())
+
+    [body] = api.posted(ENROL)
+    assert body is not None and body["objects_only"] is True
+
+
+def test_a_portrait_owed_for_a_later_episode_does_not_block_draw_props(
+    desk: Path, api: FakeApi
+) -> None:
+    _owed_story(api)
+    _owes_portrait(api, first=3)
+    mp.run_draw_props(desk, out=io.StringIO())
+
+    mp.run_draw_props(desk, confirm_spend=True, out=io.StringIO())
+
+    [body] = api.posted(ENROL)
+    assert body is not None and body["objects_only"] is True
+
+
+@pytest.mark.parametrize("first", [1, None], ids=["this_episode", "no_field"])
+def test_a_portrait_owed_for_this_episode_or_unlabelled_still_blocks_draw_props(
+    desk: Path, api: FakeApi, first: int | None
+) -> None:
+    _owed_story(api)
+    _owes_portrait(api, first=first)
+    mp.run_draw_props(desk, out=io.StringIO())
+
+    with pytest.raises(CommandStopped, match="also owes 1 cast picture"):
+        mp.run_draw_props(desk, confirm_spend=True, out=io.StringIO())
+
+    assert api.posted(ENROL) == []
+
+
+@pytest.mark.parametrize(
+    "refusal",
+    [
+        ApiRefused(
+            "HTTP 422 POST enrol: extra_forbidden",
+            status=422,
+            body={
+                "detail": [
+                    {
+                        "type": "extra_forbidden",
+                        "loc": ["body", "objects_only"],
+                        "msg": "Extra inputs are not permitted",
+                    }
+                ]
+            },
+        ),
+        ApiRefused(
+            "HTTP 422 POST enrol: validation_error",
+            status=422,
+            body={
+                "error": {
+                    "code": "validation_error",
+                    "message": "invalid request",
+                    "details": [
+                        {
+                            "type": "extra_forbidden",
+                            "loc": ["body", "objects_only"],
+                            "msg": "Extra inputs are not permitted",
+                        }
+                    ],
+                }
+            },
+        ),
+    ],
+    ids=["fastapi_detail", "coded"],
+)
+def test_an_older_server_stops_draw_props_and_never_retries_without_the_flag(
+    desk: Path, api: FakeApi, refusal: ApiRefused
+) -> None:
+    _owed_story(api)
+    api.routes[("POST", ENROL)] = refusal
+    mp.run_draw_props(desk, out=io.StringIO())
+
+    with pytest.raises(
+        CommandStopped, match="doesn't support drawing objects alone yet"
+    ):
+        mp.run_draw_props(desk, confirm_spend=True, out=io.StringIO())
+
+    bodies = api.posted(ENROL)
+    assert len(bodies) == 1
+    assert bodies[0] is not None and bodies[0]["objects_only"] is True
+    production = load_production(desk)
+    assert "draw-props-batch" not in production.pending
+    assert not any(unit.startswith("props-owed-") for unit in production.pending)
+
+
+def test_an_idempotency_conflict_keeps_the_key_in_doubt(
+    desk: Path, api: FakeApi
+) -> None:
+    _owed_story(api)
+    api.routes[("POST", ENROL)] = api_refused(409, "idempotency_conflict", ENROL)
+    mp.run_draw_props(desk, out=io.StringIO())
+
+    with pytest.raises(CommandStopped, match="with a different request"):
+        mp.run_draw_props(desk, confirm_spend=True, out=io.StringIO())
+
+    assert UNIT in load_production(desk).pending
+
+
+def test_the_servers_own_objects_only_validation_is_not_read_as_an_older_server(
+    desk: Path, api: FakeApi
+) -> None:
+    _owed_story(api)
+    api.routes[("POST", ENROL)] = ApiRefused(
+        "HTTP 422 POST enrol: validation_error",
+        status=422,
+        body={
+            "error": {
+                "code": "validation_error",
+                "message": "objects_only requires a whole-cast cast_only run",
+            }
+        },
+    )
+    mp.run_draw_props(desk, out=io.StringIO())
+
+    with pytest.raises(CommandStopped, match="The server refused the picture job") as e:
+        mp.run_draw_props(desk, confirm_spend=True, out=io.StringIO())
+
+    assert "doesn't support" not in str(e.value)
+
+
+def _save_pending_key_from_older_kit(desk: Path) -> str:
+    state = load_production(desk)
+    state.pending[UNIT] = {
+        "key": f"{state.idempotency_prefix}-{UNIT}-a1",
+        "job_id": None,
+    }
+    save_production(desk, state)
+    return str(state.pending[UNIT]["key"])
+
+
+def test_a_conflict_on_a_resend_from_before_the_upgrade_drops_the_key(
+    desk: Path, api: FakeApi
+) -> None:
+    _owed_story(api)
+    mp.run_draw_props(desk, out=io.StringIO())
+    _save_pending_key_from_older_kit(desk)
+    api.routes[("POST", ENROL)] = api_refused(409, "idempotency_conflict", ENROL)
+
+    with pytest.raises(CommandStopped, match="before draw-props drew objects only"):
+        mp.run_draw_props(desk, confirm_spend=True, out=io.StringIO())
+
+    production = load_production(desk)
+    assert UNIT not in production.pending
+    assert production.attempts[UNIT] == 1
+
+
+@pytest.mark.parametrize(
+    "code", ["no_object_pictures_owed", "cast_enrolment_in_progress"]
+)
+def test_a_mapped_code_on_a_resend_drops_the_key(
+    desk: Path, api: FakeApi, code: str
+) -> None:
+    _owed_story(api)
+    mp.run_draw_props(desk, out=io.StringIO())
+    _save_pending_key_from_older_kit(desk)
+    api.routes[("POST", ENROL)] = api_refused(
+        409 if code == "cast_enrolment_in_progress" else 422, code, ENROL
+    )
+
+    with pytest.raises(CommandStopped):
+        mp.run_draw_props(desk, confirm_spend=True, out=io.StringIO())
+
+    assert UNIT not in load_production(desk).pending
+
+
+def test_an_older_server_on_a_resend_keeps_the_key_in_doubt(
+    desk: Path, api: FakeApi
+) -> None:
+    _owed_story(api)
+    mp.run_draw_props(desk, out=io.StringIO())
+    key = _save_pending_key_from_older_kit(desk)
+    api.routes[("POST", ENROL)] = ApiRefused(
+        "HTTP 422",
+        status=422,
+        body={
+            "detail": [
+                {
+                    "type": "extra_forbidden",
+                    "loc": ["body", "objects_only"],
+                    "msg": "Extra inputs are not permitted",
+                }
+            ]
+        },
+    )
+
+    with pytest.raises(CommandStopped, match="doesn't support drawing objects alone"):
+        mp.run_draw_props(desk, confirm_spend=True, out=io.StringIO())
+
+    assert load_production(desk).pending[UNIT]["key"] == key
+
+
+@pytest.mark.parametrize(
+    ("status", "code", "words"),
+    [
+        (422, "no_object_pictures_owed", "no object pictures are owed any more"),
+        (
+            422,
+            "objects_only_needs_a_drawn_character",
+            "Draw the cast first",
+        ),
+        (422, "object_pictures_uncompiled", "has not prepared this story's object"),
+        (409, "cast_enrolment_in_progress", "Another picture job is already running"),
+        (409, "idempotency_conflict", "with a different request"),
+    ],
+)
+def test_each_objects_only_refusal_code_is_said_in_plain_words(
+    desk: Path, api: FakeApi, status: int, code: str, words: str
+) -> None:
+    _owed_story(api)
+    api.routes[("POST", ENROL)] = api_refused(status, code, ENROL)
+    mp.run_draw_props(desk, out=io.StringIO())
+
+    with pytest.raises(CommandStopped, match=words) as stopped:
+        mp.run_draw_props(desk, confirm_spend=True, out=io.StringIO())
+
+    assert "HTTP" not in str(stopped.value)
+
+
 UNIT = f"props-owed-{owed_digest([pid for pid, _ in OWED])}"
 
 
@@ -592,10 +831,9 @@ def test_a_refused_picture_job_drops_the_yes_and_needs_a_fresh_price(
         httpx.ConnectError("connection refused"),
         httpx.ReadTimeout("timed out"),
         api_refused(500, "internal_error", ENROL),
-        api_refused(409, "idempotency_conflict", ENROL),
         api_refused(403, None, ENROL),
     ],
-    ids=["connect", "timeout", "5xx", "idempotency_conflict", "no_drama_code"],
+    ids=["connect", "timeout", "5xx", "no_drama_code"],
 )
 def test_a_send_with_no_clear_refusal_keeps_the_yes_and_resumes_under_the_same_key(
     desk: Path, api: FakeApi, lost: BaseException
