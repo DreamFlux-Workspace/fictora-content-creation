@@ -3757,8 +3757,13 @@ def approve_gate(
             slot = episode_by_ordinal(load_series(desk), ep)
             recorded: list[str] = []
             for take in slot.takes:
+                # This episode's newest board first: the desk's record can still name the last episode's.
                 stored = state.board_paths.get(take.take_id)
-                image = desk / stored if stored else path
+                image = (
+                    _newest_board(desk, ep, take.take_id)
+                    or (desk / stored if stored else None)
+                    or path
+                )
                 if image is None:
                     raise ValueError(
                         f"no board recorded for {take.take_id}; pass --path to the board file reviewed"
