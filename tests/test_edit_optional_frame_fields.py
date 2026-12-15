@@ -10,7 +10,7 @@ import pytest
 
 from creation import episode_commands as ec
 from creation.episode_commands import CommandStopped, _apply
-from fake_api import FakeApi, openapi_doc, spine_fixture
+from fake_api import FakeApi, capabilities_doc, spine_fixture
 
 
 def test_story_signs_can_be_set_on_a_frame_that_has_none() -> None:
@@ -40,11 +40,7 @@ def test_optional_fields_are_only_for_the_visual_brief_top_level() -> None:
 
 
 def _brief_schema(*fields: str) -> dict[str, Any]:
-    doc = openapi_doc()
-    doc["components"]["schemas"]["DramaFrameVisualBrief"] = {
-        "properties": {name: {"type": "string"} for name in fields}
-    }
-    return doc
+    return capabilities_doc(frame_brief_fields=list(fields))
 
 
 def _frame(api: FakeApi, frame_id: str = "frame_episode_01_02") -> dict[str, Any]:
@@ -67,7 +63,7 @@ def test_expression_cause_can_be_set_on_a_frame_that_lacks_it(
 
     brief = _frame(api)["visual_brief"]
     brief.pop("expression_cause", None)
-    api.routes[("GET", "/openapi.json")] = _brief_schema(
+    api.routes[("GET", "/v1/capabilities")] = _brief_schema(
         *brief, "expression_cause", "story_signs"
     )
     out = io.StringIO()
@@ -93,7 +89,7 @@ def test_a_schema_field_the_kit_does_not_know_is_still_settable(
     desk: Path, api: FakeApi
 ) -> None:
     brief = _frame(api)["visual_brief"]
-    api.routes[("GET", "/openapi.json")] = _brief_schema(*brief, "weather_note")
+    api.routes[("GET", "/v1/capabilities")] = _brief_schema(*brief, "weather_note")
 
     ec.run_edit(
         desk,
@@ -111,7 +107,7 @@ def test_an_unknown_key_refuses_the_whole_command_and_sends_nothing(
     desk: Path, api: FakeApi
 ) -> None:
     brief = _frame(api)["visual_brief"]
-    api.routes[("GET", "/openapi.json")] = _brief_schema(*brief, "expression_cause")
+    api.routes[("GET", "/v1/capabilities")] = _brief_schema(*brief, "expression_cause")
 
     with pytest.raises(CommandStopped) as stopped:
         ec.run_edit(
@@ -132,11 +128,11 @@ def test_an_unknown_key_refuses_the_whole_command_and_sends_nothing(
     assert _sent(api) == [], "all or nothing: not even shot_scale goes"
 
 
-def test_without_a_readable_schema_the_kits_list_still_takes_expression_cause(
+def test_without_edit_limits_the_kits_list_still_takes_expression_cause(
     desk: Path, api: FakeApi
 ) -> None:
     _frame(api)["visual_brief"].pop("expression_cause", None)
-    api.routes[("GET", "/openapi.json")] = SystemExit("HTTP 404")
+    api.routes[("GET", "/v1/capabilities")] = capabilities_doc()
 
     ec.run_edit(
         desk,

@@ -9,8 +9,8 @@ from typing import Any
 import pytest
 
 from creation import episode_commands as ec
-from creation.patch_refusal import allowed_values, changed_fields
-from fake_api import FakeApi, openapi_doc, spine_fixture
+from creation.patch_refusal import changed_fields
+from fake_api import FakeApi, spine_fixture
 
 REFUSED = SystemExit("HTTP 400: invalid_patch: The cascade preview edit is invalid.")
 
@@ -81,40 +81,7 @@ def test_a_bad_list_index_is_refused_before_anything_is_sent() -> None:
         )
 
 
-def _schema_doc() -> dict[str, Any]:
-    doc = openapi_doc()
-    doc["components"]["schemas"].update(
-        {
-            "DramaFrameCellRole": {
-                "type": "string",
-                "enum": ["anchor", "reaction", "action", "insert", "cover"],
-            },
-            "DramaFrameVisualBrief": {
-                "properties": {
-                    "shot_scale": {"type": "string"},
-                    "cell_role": {
-                        "anyOf": [
-                            {"$ref": "#/components/schemas/DramaFrameCellRole"},
-                            {"type": "null"},
-                        ]
-                    },
-                }
-            },
-        }
-    )
-    return doc
-
-
-def test_the_schema_names_an_enum_fields_values() -> None:
-    assert allowed_values(_schema_doc(), "DramaFrameVisualBrief", "cell_role") == [
-        "anchor",
-        "reaction",
-        "action",
-        "insert",
-        "cover",
-    ]
-    assert allowed_values(_schema_doc(), "DramaFrameVisualBrief", "shot_scale") is None
-    assert allowed_values(None, "DramaFrameVisualBrief", "cell_role") is None
+def test_changed_fields_names_each_field_once() -> None:
     assert changed_fields(
         [
             "  visual_brief.cell_role: action  ->  hero",
@@ -130,11 +97,10 @@ def _refuse_preview(api: FakeApi) -> None:
     api.routes[("POST", "/v1/spines/sp1/cascade/preview")] = refuse
 
 
-def test_a_bare_invalid_patch_names_the_changed_field_and_what_the_server_takes(
+def test_a_bare_invalid_patch_names_the_changed_field_and_what_the_kit_knows_it_takes(
     desk: Path, api: FakeApi
 ) -> None:
     _refuse_preview(api)
-    api.routes[("GET", "/openapi.json")] = _schema_doc()
 
     with pytest.raises(ec.CommandStopped) as stopped:
         ec.run_edit(
@@ -157,11 +123,8 @@ def test_a_bare_invalid_patch_names_the_changed_field_and_what_the_server_takes(
     assert "an id is not on the story" not in text
 
 
-def test_without_a_readable_schema_the_known_strict_fields_are_named(
-    desk: Path, api: FakeApi
-) -> None:
+def test_the_known_strict_fields_are_named(desk: Path, api: FakeApi) -> None:
     _refuse_preview(api)
-    api.routes[("GET", "/openapi.json")] = SystemExit("HTTP 404")
     for frame in api.spine_doc["frames"]:
         frame["visual_brief"]["reaction_kind"] = None  # stored briefs carry the key
 
@@ -203,10 +166,6 @@ def _refuse_preview_with(api: FakeApi, text: str) -> None:
     api.routes[("POST", "/v1/spines/sp1/cascade/preview")] = refuse
 
 
-def _openapi_reads(api: FakeApi) -> int:
-    return sum(1 for m, p, _, _ in api.calls if (m, p) == ("GET", "/openapi.json"))
-
-
 def test_the_servers_named_rule_is_printed_instead_of_the_kits_guess(
     desk: Path, api: FakeApi
 ) -> None:
@@ -234,7 +193,6 @@ def test_the_servers_named_rule_is_printed_instead_of_the_kits_guess(
         in text
     )
     assert "likely at fault" not in text, "no guess when the server said"
-    assert _openapi_reads(api) == 0
 
 
 def test_an_older_servers_cast_rule_says_to_edit_the_blocking(

@@ -12,7 +12,7 @@ import pytest
 from creation import episode_commands as ec
 from creation.cli_produce import main as produce_main
 from creation.patch_refusal import LINE_DELIVERIES, delivery_values
-from fake_api import FakeApi, openapi_doc
+from fake_api import FakeApi, capabilities_doc
 
 ALL = (
     "laughing",
@@ -25,26 +25,6 @@ ALL = (
     "breathless",
     "cold",
 )
-
-
-def _doc_with(values: list[str]) -> dict[str, Any]:
-    doc = openapi_doc()
-    doc["components"]["schemas"].update(
-        {
-            "DramaLineDelivery": {"type": "string", "enum": values},
-            "DramaMotionDirection": {
-                "properties": {
-                    "delivery": {
-                        "anyOf": [
-                            {"$ref": "#/components/schemas/DramaLineDelivery"},
-                            {"type": "null"},
-                        ]
-                    }
-                }
-            },
-        }
-    )
-    return doc
 
 
 def _with_delivery_field(api: FakeApi) -> None:
@@ -85,16 +65,18 @@ def test_edit_help_lists_the_delivery_values(
 def test_the_fallback_list_is_the_servers_enum() -> None:
     assert tuple(LINE_DELIVERIES) == ALL
     assert delivery_values(None) == (list(ALL), "the kit's list")
-    assert delivery_values(_doc_with(["cold", "sighing"])) == (
+    assert delivery_values(["cold", "sighing"]) == (
         ["cold", "sighing"],
-        "this deploy's /openapi.json",
+        "this deploy's capabilities",
     )
 
 
 def test_a_wrong_delivery_is_stopped_before_anything_is_sent(
     desk: Path, api: FakeApi
 ) -> None:
-    api.routes[("GET", "/openapi.json")] = _doc_with(list(ALL))
+    api.routes[("GET", "/v1/capabilities")] = capabilities_doc(
+        line_deliveries=list(ALL)
+    )
 
     with pytest.raises(ec.CommandStopped) as stopped:
         ec.run_edit(
@@ -112,10 +94,12 @@ def test_a_wrong_delivery_is_stopped_before_anything_is_sent(
     assert _sent(api) == [], "nothing is sent"
 
 
-def test_a_value_only_a_newer_deploy_lists_is_read_from_its_openapi(
+def test_a_value_only_a_newer_deploy_lists_is_read_from_its_capabilities(
     desk: Path, api: FakeApi
 ) -> None:
-    api.routes[("GET", "/openapi.json")] = _doc_with([*ALL, "sighing"])
+    api.routes[("GET", "/v1/capabilities")] = capabilities_doc(
+        line_deliveries=[*ALL, "sighing"]
+    )
     _with_delivery_field(api)
     _stop_at_preview(api)
 
@@ -131,8 +115,10 @@ def test_a_value_only_a_newer_deploy_lists_is_read_from_its_openapi(
     assert '"delivery": "sighing"' in _sent_text(api)
 
 
-def test_without_the_schema_the_kits_list_is_used(desk: Path, api: FakeApi) -> None:
-    api.routes[("GET", "/openapi.json")] = SystemExit("HTTP 404")
+def test_a_deploy_without_edit_limits_uses_the_kits_list(
+    desk: Path, api: FakeApi
+) -> None:
+    api.routes[("GET", "/v1/capabilities")] = capabilities_doc()
 
     with pytest.raises(ec.CommandStopped, match="the kit's list"):
         ec.run_edit(
@@ -145,7 +131,7 @@ def test_without_the_schema_the_kits_list_is_used(desk: Path, api: FakeApi) -> N
     assert _sent(api) == []
 
 
-def test_null_clears_the_delivery_without_a_schema_read(
+def test_null_clears_the_delivery_without_a_capabilities_read(
     desk: Path, api: FakeApi
 ) -> None:
     for beat in api.spine_doc["beats"]:
@@ -161,7 +147,7 @@ def test_null_clears_the_delivery_without_a_schema_read(
             out=io.StringIO(),
         )
 
-    assert ("GET", "/openapi.json") not in [(m, p) for m, p, *_ in api.calls]
+    assert ("GET", "/v1/capabilities") not in [(m, p) for m, p, *_ in api.calls]
 
 
 def test_delivery_on_a_frame_is_pointed_at_the_beat(desk: Path, api: FakeApi) -> None:

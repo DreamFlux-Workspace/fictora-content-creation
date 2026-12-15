@@ -21,7 +21,6 @@ from conftest import set_phase
 from creation import cli_produce, orchestrate, story_start
 from creation.harness.stages_gated import draft_brief_hash, draft_request_body
 from creation.harness_flags import HarnessFlagsRefused, parse_harness_flags
-from creation.opening_action import DRAFT_SCHEMA
 from creation.ops.folder import run_folder_name
 from creation.production_config import (
     ProductionConfig,
@@ -29,19 +28,11 @@ from creation.production_config import (
     save_production_config,
 )
 from creation.production_state import load_production, save_production
-from fake_api import FakeApi, openapi_doc
+from fake_api import FakeApi
 
 DRAFTS = "/v1/prompt-video-authoring-drafts"
 FLAG = "tighter_hooks"
 OLD_SPINE = "spine_sokii_old"
-
-
-def _doc(*, takes: bool) -> dict[str, Any]:
-    doc = openapi_doc()
-    doc["components"]["schemas"][DRAFT_SCHEMA] = {
-        "properties": {"prompt": {}, **({"harness_flags": {}} if takes else {})}
-    }
-    return doc
 
 
 def _new_desk(desk: Path, api: FakeApi, flags: dict[str, bool] | None) -> None:
@@ -100,7 +91,6 @@ def test_step_sends_the_desk_s_flags_on_the_draft_under_a_key_that_carries_them(
     desk: Path, api: FakeApi, capsys: pytest.CaptureFixture[str]
 ) -> None:
     _new_desk(desk, api, {FLAG: True})
-    api.routes[("GET", "/openapi.json")] = _doc(takes=True)
 
     orchestrate.run_step(desk)
 
@@ -113,18 +103,6 @@ def test_step_sends_the_desk_s_flags_on_the_draft_under_a_key_that_carries_them(
         "Harness flags on this story's draft: tighter_hooks=on"
         in capsys.readouterr().out
     )
-
-
-def test_a_server_whose_draft_takes_no_flags_stops_before_sending(
-    desk: Path, api: FakeApi
-) -> None:
-    _new_desk(desk, api, {FLAG: True})
-    api.routes[("GET", "/openapi.json")] = _doc(takes=False)
-
-    with pytest.raises((SystemExit, RuntimeError), match="does not take harness flags"):
-        orchestrate.run_step(desk)
-
-    assert api.posted(DRAFTS) == []
 
 
 @pytest.mark.parametrize(
@@ -149,7 +127,6 @@ def test_a_server_refusal_of_the_flags_stops_with_nothing_drafted(
     desk: Path, api: FakeApi, status: int, error: dict[str, str], why: str
 ) -> None:
     _new_desk(desk, api, {FLAG: True})
-    api.routes[("GET", "/openapi.json")] = _doc(takes=True)
     api.routes[("POST", DRAFTS)] = (status, {"error": error})
 
     with pytest.raises(

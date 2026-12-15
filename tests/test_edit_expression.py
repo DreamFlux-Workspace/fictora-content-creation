@@ -13,11 +13,11 @@ from creation.cli_produce import main as produce_main
 from creation.expression import (
     ExpressionError,
     expression_options,
+    edit_limits,
     resolve_expression,
-    server_takes_expression,
 )
 from creation.spine_view import script_lines, shot_list_lines
-from fake_api import FakeApi, openapi_doc, spine_fixture
+from fake_api import FakeApi, spine_fixture
 
 CAPABILITIES = {
     "schema_version": "fictora.drama-capabilities.v1",
@@ -29,19 +29,9 @@ CAPABILITIES = {
 }
 
 
-def _openapi(*, reaction_kind: bool) -> dict[str, Any]:
-    doc = openapi_doc()
-    beat = {"beat_id": {}, "motion_intent": {}, "shot_plan": {}}
-    if reaction_kind:
-        beat["reaction_kind"] = {}
-    doc["components"]["schemas"]["DramaBeatPatch"] = {"properties": beat}
-    return doc
-
-
 def _server_keeps_expressions(api: FakeApi, *, keeps: bool = True) -> None:
     """A #482 server: the capabilities route, and a PATCH / cascade that stores or clears ``reaction_kind``."""
 
-    api.routes[("GET", "/openapi.json")] = _openapi(reaction_kind=True)
     api.routes[("GET", "/v1/capabilities")] = CAPABILITIES
 
     def apply(patch: dict[str, Any]) -> None:
@@ -167,26 +157,11 @@ def test_a_kind_the_deploy_does_not_offer_is_refused_before_anything_is_sent(
     assert "slow_surprise, freeze, comic_anger" in err
 
 
-def test_an_older_deploy_without_the_field_is_refused_before_the_capabilities_read(
-    desk: Path, api: FakeApi
-) -> None:
-    api.spine_doc = spine_fixture(approved=False)
-    _server_keeps_expressions(api)
-    api.routes[("GET", "/openapi.json")] = _openapi(reaction_kind=False)
-
-    with pytest.raises(ec.CommandStopped, match="older than beat expressions"):
-        ec.run_edit(desk, episode=1, beat="1", expression="freeze", out=io.StringIO())
-
-    assert _sent(api) == []
-    assert not any(path == "/v1/capabilities" for _, path, _, _ in api.calls)
-
-
 def test_a_deploy_without_the_capabilities_route_is_refused(
     desk: Path, api: FakeApi, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     api.spine_doc = spine_fixture(approved=False)
     _server_keeps_expressions(api)
-    api.routes[("GET", "/openapi.json")] = openapi_doc()  # schema silent: cannot say
     real = api.get_optional
 
     def get_optional(path: str) -> tuple[int, Any]:
@@ -315,6 +290,43 @@ def test_the_library_reader_and_resolver() -> None:
         expression_options({"schema_version": "v0", "reaction_kinds": []})
     with pytest.raises(ExpressionError, match="lists no expressions"):
         expression_options({"schema_version": "fictora.drama-capabilities.v1"})
-    assert server_takes_expression(_openapi(reaction_kind=True)) is True
-    assert server_takes_expression(_openapi(reaction_kind=False)) is False
-    assert server_takes_expression(openapi_doc()) is None
+
+
+class _Answers:
+    def __init__(self, status: int, body: Any) -> None:
+        self.answer = (status, body)
+
+    def get_optional(self, path: str) -> tuple[int, Any]:
+        assert path == "/v1/capabilities"
+        return self.answer
+
+
+def test_edit_limits_are_read_from_the_capabilities_and_checked() -> None:
+    block = {
+        "direction_line_max": 800,
+        "line_deliveries": ["laughing", "sighing"],
+        "frame_brief_fields": ["location", "mood"],
+    }
+    assert edit_limits(_Answers(200, {"edit_limits": block})) == block
+
+
+def test_edit_limits_are_none_when_an_older_deploy_sends_none() -> None:
+    assert edit_limits(_Answers(200, CAPABILITIES)) is None
+    assert edit_limits(_Answers(404, {"detail": "Not Found"})) is None
+    assert edit_limits(_Answers(200, "not json")) is None
+    assert edit_limits(_Answers(200, {"edit_limits": []})) is None
+
+
+def test_an_edit_limit_of_the_wrong_shape_is_dropped_and_the_rest_kept() -> None:
+    block = {
+        "direction_line_max": 0,
+        "line_deliveries": ["cold", 3],
+        "frame_brief_fields": ["location"],
+    }
+    assert edit_limits(_Answers(200, {"edit_limits": block})) == {
+        "frame_brief_fields": ["location"]
+    }
+    assert (
+        edit_limits(_Answers(200, {"edit_limits": {"direction_line_max": True}}))
+        is None
+    )

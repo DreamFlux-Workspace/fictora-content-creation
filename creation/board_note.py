@@ -8,13 +8,10 @@ regenerate route re-authors the take's frames from the edited beats before it
 draws (``DramaFrame.edited_beat_ids`` on the server). The kit sends the note
 down that same path; nothing here plans shots itself.
 
-When the deployed regenerate route takes a ``note`` of its own (its request
-schema lists ``note`` in ``/openapi.json``), the note goes on the redraw
-instead and the server does the whole thing in one call: it re-authors the
-take's frames from the note and draws the board with the note as a correction.
-When ``/openapi.json`` cannot be read, the note is tried on the redraw; a
-server that refuses the field (422 naming ``note``) gets it as shot edits
-instead (:func:`note_refused_by_server`).
+The note goes on the redraw and the server does the whole thing in one call: it
+re-authors the take's frames from the note and draws the board with the note as
+a correction. A server that refuses the field (422 naming ``note``) gets it as
+shot edits instead (:func:`note_refused_by_server`).
 
 A redraw without a note of a board nothing has changed for is refused by
 ``redraw-board`` itself (``board_changes``); this module only serves the note.
@@ -38,8 +35,6 @@ from creation.spine_view import (
     shot_rows,
 )
 
-#: The regenerate route, as ``/openapi.json`` lists it (any version prefix).
-REGENERATE_PATH_SUFFIX = "/episodes/{ordinal}/boards/{set_index}/regenerate"
 #: Where the creator is standing when they say what is wrong with a board (the app's stage name).
 DIRECTOR_STAGE = "storyboard"
 #: The director tool that re-stages beats.
@@ -77,62 +72,6 @@ def check_note_length(note: str, *, limit: int, command: str) -> None:
             f"{command} --note is {count} characters; the server takes at most {limit}. "
             f"Nothing was sent or booked. Cut it by {count - limit} characters and run it again."
         )
-
-
-def regenerate_takes_note(openapi: Any) -> bool:
-    """Whether the deployed boards regenerate route accepts a ``note`` field.
-
-    Parameters
-    ----------
-    openapi
-        ``/openapi.json`` as read from the deploy (anything else reads as no).
-
-    Returns
-    -------
-    bool
-        ``True`` only when the route's request schema lists ``note``.
-    """
-
-    if not isinstance(openapi, Mapping):
-        return False
-    schemas = (openapi.get("components") or {}).get("schemas") or {}
-    for path, item in (openapi.get("paths") or {}).items():
-        if not str(path).endswith(REGENERATE_PATH_SUFFIX) or not isinstance(
-            item, Mapping
-        ):
-            continue
-        body = ((item.get("post") or {}).get("requestBody") or {}).get("content") or {}
-        schema = (body.get("application/json") or {}).get("schema") or {}
-        ref = str(schema.get("$ref") or "")
-        resolved = schemas.get(ref.rsplit("/", 1)[-1]) if ref else schema
-        if isinstance(resolved, Mapping) and "note" in (
-            resolved.get("properties") or {}
-        ):
-            return True
-    return False
-
-
-def regenerate_note_support(status: int, openapi: Any) -> bool | None:
-    """Whether the deploy's regenerate route takes ``note``, as far as ``/openapi.json`` says.
-
-    Parameters
-    ----------
-    status
-        HTTP status of the ``/openapi.json`` read.
-    openapi
-        Its body.
-
-    Returns
-    -------
-    bool | None
-        ``True`` or ``False`` from a readable schema; ``None`` when the schema
-        could not be read (the note is then tried on the redraw, and a refusal
-        falls back to shot edits).
-    """
-
-    if not 200 <= status < 300 or not isinstance(openapi, Mapping):
-        return None
-    return regenerate_takes_note(openapi)
 
 
 def note_refused_by_server(message: Any) -> bool:
@@ -526,7 +465,6 @@ def row_change_lines(
 
 __all__ = [
     "note_refused_by_server",
-    "regenerate_note_support",
     "DIRECTOR_STAGE",
     "NOT_DRAWN_REASONS",
     "RedrawNoteOutcome",
@@ -534,7 +472,6 @@ __all__ = [
     "redraw_note_outcome",
     "beat_change_lines",
     "director_message",
-    "regenerate_takes_note",
     "row_change_lines",
     "take_beats",
     "take_patch",

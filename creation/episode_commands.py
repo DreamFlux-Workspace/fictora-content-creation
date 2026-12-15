@@ -112,10 +112,8 @@ from creation.harness.raw_video import (
 from creation.harness.session import DramaApiRunSession
 from creation.harness.stages_gated import scene_prompt
 from creation.opening_action import (
-    AUTHOR_SCHEMA,
     OpeningActionRefused,
     clean_opening_action,
-    require_opening_action_support,
 )
 from creation.harness.visual_first_ep1 import reuse_generation_body
 from creation.stylised_only import photoreal_look_warning
@@ -140,16 +138,12 @@ from creation.ops.folder import next_versioned_path
 from creation.ops.notes import append_run_note
 from creation.ops.state import GateRecord, episode_by_ordinal, load_series, save_series
 from creation.patch_refusal import (
-    FRAME_BRIEF_SCHEMA,
-    FRAME_CAST_FIXES,
     INVALID_PATCH,
     LINE_DELIVERIES,
     STRICT_FIELDS,
     delivery_refusal,
     delivery_values,
     explain_invalid_patch,
-    refusal_code,
-    schema_fields,
     server_named_rules,
 )
 from creation.picture_checks import picture_check_lines, plate_picture_check_lines
@@ -200,7 +194,6 @@ from creation.board_note import (
     note_refused_by_server,
     outcome_lines,
     redraw_note_outcome,
-    regenerate_note_support,
     row_change_lines,
     take_patch,
 )
@@ -210,9 +203,9 @@ from creation.expression import (
     OLDER_SERVER,
     ExpressionError,
     beat_expression,
+    edit_limits,
     expression_options,
     resolve_expression,
-    server_takes_expression,
     vocabulary_lines,
 )
 from creation.stranded_voice import (
@@ -1147,37 +1140,8 @@ def author_direction(
     }
 
 
-#: ``author --line`` limit when the deploy's ``/openapi.json`` does not say (``DramaPilotEpisodeDirection.line``).
+#: ``author --line`` limit when the deploy's ``edit_limits`` do not say (``DramaPilotEpisodeDirection.line``).
 DIRECTION_LINE_LIMIT = 400
-#: The OpenAPI schema (suffix) of the author request's ``direction``.
-DIRECTION_SCHEMA = "DramaPilotEpisodeDirection"
-
-
-def direction_line_limit(openapi: Any) -> int | None:
-    """The longest ``direction.line`` the deploy takes, as its ``/openapi.json`` says.
-
-    Parameters
-    ----------
-    openapi
-        ``/openapi.json`` as read from the deploy (anything else reads as unknown).
-
-    Returns
-    -------
-    int | None
-        ``maxLength`` of ``DramaPilotEpisodeDirection.line``, or ``None`` when the schema does not say.
-    """
-
-    if not isinstance(openapi, Mapping):
-        return None
-    schemas = (openapi.get("components") or {}).get("schemas") or {}
-    for name, schema in schemas.items() if isinstance(schemas, Mapping) else ():
-        if not str(name).endswith(DIRECTION_SCHEMA) or not isinstance(schema, Mapping):
-            continue
-        line = (schema.get("properties") or {}).get("line")
-        limit = line.get("maxLength") if isinstance(line, Mapping) else None
-        if isinstance(limit, int) and not isinstance(limit, bool) and limit > 0:
-            return limit
-    return None
 
 
 def check_direction_length(
@@ -1187,13 +1151,13 @@ def check_direction_length(
 
     A line within :data:`DIRECTION_LINE_LIMIT` is sent without a schema read. A
     longer one is checked against the deploy's own limit
-    (``/openapi.json``, :func:`direction_line_limit`), so a deploy that raised
-    it takes the longer line; when the schema cannot be read the default holds.
+    (``edit_limits.direction_line_max``), so a deploy that raised it takes the
+    longer line; when the deploy does not say, the default holds.
 
     Parameters
     ----------
     run
-        Session (reads ``/openapi.json`` only for a long line).
+        Session (reads ``GET /v1/capabilities`` only for a long line).
     line
         The direction, whitespace already collapsed (the server collapses it too).
     out
@@ -1215,13 +1179,12 @@ def check_direction_length(
     count = len(line)
     if count <= DIRECTION_LINE_LIMIT:
         return DIRECTION_LINE_LIMIT
-    status, doc = run.get_optional("/openapi.json")
-    read = direction_line_limit(doc) if 200 <= status < 300 else None
+    read = (edit_limits(run) or {}).get("direction_line_max")
     limit = read or DIRECTION_LINE_LIMIT
     source = (
-        "this deploy's /openapi.json"
+        "this deploy's capabilities"
         if read
-        else f"the known limit; /openapi.json did not say (HTTP {status})"
+        else "the known limit; this deploy's capabilities did not say"
     )
     if count > limit:
         raise CommandStopped(
@@ -1334,8 +1297,7 @@ def run_author(
         Text stream for the script gate.
     opening_action
         How the episode's first shot moves, in the human's words (``--opening-action``); sent as
-        the request's ``opening_action`` so beat 1 and the board's first cell open on it. Checked
-        against the deploy's ``/openapi.json`` first. ``None`` sends nothing.
+        the request's ``opening_action`` so beat 1 and the board's first cell open on it. ``None`` sends nothing.
 
     Returns
     -------
@@ -1386,10 +1348,6 @@ def run_author(
         if direction:
             body["direction"] = dict(direction)
         if opening_action:
-            try:
-                require_opening_action_support(run, AUTHOR_SCHEMA, label="author")
-            except OpeningActionRefused as exc:
-                raise CommandStopped(str(exc)) from exc
             body["opening_action"] = opening_action
         print(
             f"[author] Writing episode {episode} on the server (beats, lines, shots). Usually 1-3 minutes.",
@@ -1876,8 +1834,8 @@ def parse_assignment(raw: str) -> tuple[str, Any]:
 
 #: visual_brief fields the server may leave out of a saved frame while they are empty
 #: (server #583: ``story_signs``; ``expression_cause``, the reaction fields, ...);
-#: ``edit --frame --set`` may still set them. Used when the deploy's ``/openapi.json``
-#: does not list ``DramaFrameVisualBrief``'s fields (that list answers first).
+#: ``edit --frame --set`` may still set them. Used when the deploy's ``edit_limits``
+#: do not list the frame brief's fields (that list answers first).
 OPTIONAL_VISUAL_BRIEF_FIELDS = frozenset(
     {
         "story_signs",
@@ -2463,7 +2421,7 @@ def _frame_settable(
     """The absent brief fields this edit may set; refuses every unknown key at once, before anything is sent.
 
     A key the saved frame lacks is still a brief field when the deploy's schema
-    lists it (``brief_fields``, read from ``/openapi.json`` only when a key is
+    lists it (``brief_fields``, read from its ``edit_limits`` only when a key is
     absent), else when the kit knows the server leaves it out while empty
     (:data:`OPTIONAL_VISUAL_BRIEF_FIELDS`). L-20261006-36: ``expression_cause``,
     which names the cause of a row's change of mood, was refused and took every other field
@@ -2482,9 +2440,9 @@ def _frame_settable(
     unknown = sorted({head for head in absent if head not in settable})
     if unknown:
         source = (
-            "this deploy's /openapi.json"
+            "this deploy's capabilities"
             if listed
-            else "the kit's list (/openapi.json did not say)"
+            else "the kit's list (this deploy's capabilities did not say)"
         )
         raise CommandStopped(
             f"visual_brief has no field {', '.join(repr(k) for k in unknown)} ({source}); "
@@ -3215,7 +3173,7 @@ def _send_story_edit(
         except LineFitPause:
             raise
         except CommandStopped as exc:
-            fields = _explain_field_refusal(run, str(exc), patch, changed)
+            fields = explain_invalid_patch(str(exc), patch, changed)
             raise EditRefused(
                 f"{exc}\n{fields}"
                 if fields
@@ -3241,33 +3199,6 @@ def _send_story_edit(
         cascade,
         what,
         changed,
-    )
-
-
-def _explain_field_refusal(
-    run: DramaApiRunSession, message: str, patch: Mapping[str, Any], changed: list[str]
-) -> str | None:
-    """:func:`creation.patch_refusal.explain_invalid_patch`; the deploy's schema is read only for bare copy."""
-
-    if not (patch.get("frames") or patch.get("beats")):
-        return None
-    code = refusal_code(message)
-    if code in FRAME_CAST_FIXES or (
-        code == INVALID_PATCH and server_named_rules(message) is not None
-    ):
-        return explain_invalid_patch(message, patch, changed)
-    if code != INVALID_PATCH:
-        return None
-    try:
-        status, doc = run.get_optional("/openapi.json")
-    except (SystemExit, httpx.HTTPError) as exc:
-        status, doc = 0, None
-        print(
-            f"(could not read /openapi.json to check the fields: {exc})",
-            file=sys.stderr,
-        )
-    return explain_invalid_patch(
-        message, patch, changed, openapi=doc if 200 <= status < 300 else None
     )
 
 
@@ -4000,7 +3931,7 @@ def _check_delivery(
 ) -> None:
     """Stop a ``--set delivery=…`` the server would refuse, before anything is sent (L-20260923-3).
 
-    The values come from the deploy's ``/openapi.json`` (one free read, only when a delivery is set),
+    The values come from the deploy's ``edit_limits`` (one free read, only when a delivery is set),
     else :data:`creation.patch_refusal.LINE_DELIVERIES`. ``null`` clears it and needs no read.
     """
 
@@ -4016,12 +3947,10 @@ def _check_delivery(
         return
     _, _, check = _desk_session(desk)
     try:
-        status, doc = check.get_optional("/openapi.json")
-    except (SystemExit, httpx.HTTPError):
-        status, doc = 0, None
+        limits = edit_limits(check)
     finally:
         check.client.close()
-    values, source = delivery_values(doc if 200 <= status < 300 else None)
+    values, source = delivery_values((limits or {}).get("line_deliveries"))
     for value in wanted:
         refused = delivery_refusal(value, values, source)
         if refused:
@@ -4111,17 +4040,16 @@ def run_edit(
     read_fields: list[frozenset[str] | None] = []
 
     def frame_brief_fields() -> frozenset[str] | None:
-        """``DramaFrameVisualBrief``'s fields from the deploy's ``/openapi.json`` (read once, free)."""
+        """The frame brief's fields from the deploy's ``edit_limits`` (read once, free)."""
 
         if not read_fields:
             _, _, check = _desk_session(desk)
             try:
-                status, doc = check.get_optional("/openapi.json")
+                limits = edit_limits(check)
             finally:
                 check.client.close()
-            read_fields.append(
-                schema_fields(doc, FRAME_BRIEF_SCHEMA) if 200 <= status < 300 else None
-            )
+            names = (limits or {}).get("frame_brief_fields")
+            read_fields.append(frozenset(names) if names else None)
         return read_fields[0]
 
     def build(spine: Mapping[str, Any]) -> tuple[dict[str, Any], list[str], str]:
@@ -4258,7 +4186,7 @@ def deploy_expressions(run: DramaApiRunSession) -> list[dict[str, Any]]:
     Parameters
     ----------
     run
-        Session (reads ``/openapi.json`` and ``GET /v1/capabilities``).
+        Session (reads ``GET /v1/capabilities``).
 
     Returns
     -------
@@ -4268,15 +4196,10 @@ def deploy_expressions(run: DramaApiRunSession) -> list[dict[str, Any]]:
     Raises
     ------
     CommandStopped
-        The deploy's beat patch has no ``reaction_kind``, it has no ``/v1/capabilities``, or the answer is
+        The deploy has no ``/v1/capabilities``, or the answer is
         not one the kit reads.
     """
 
-    status, doc = run.get_optional("/openapi.json")
-    if 200 <= status < 300 and server_takes_expression(doc) is False:
-        raise CommandStopped(
-            OLDER_SERVER.format(why="its spine patch has no beats[].reaction_kind")
-        )
     status, body = run.get_optional(CAPABILITIES_PATH)
     if status == 404:
         raise CommandStopped(OLDER_SERVER.format(why=f"it has no {CAPABILITIES_PATH}"))
@@ -6085,15 +6008,12 @@ def run_redraw_board(
 ) -> Path | None:
     """Redraw one board on ``POST /v1/spines/{id}/episodes/{n}/boards/{set}/regenerate``. Spends one still.
 
-    With ``note`` (what is wrong with the board) the note is first turned into
-    edits of the take's beats (:func:`note_to_shot_edits`: the app's director
-    path; on a deploy whose regenerate route takes ``note`` it rides on the
-    redraw instead, where the server re-authors the take's frames from it and
-    draws the board with it as a correction). When ``/openapi.json`` cannot be
-    read the note is tried on the redraw, and a server that refuses the field
-    (422 naming ``note``) gets it as shot edits instead, under a fresh key. The
-    changes are printed per row before anything is drawn; the rows that
-    changed in the redraw are printed after it. A note counts as a change: no
+    With ``note`` (what is wrong with the board) the note rides on the redraw,
+    where the server re-authors the take's frames from it and draws the board with
+    it as a correction. A server that refuses the field (422 naming ``note``) gets
+    it as shot edits instead (:func:`note_to_shot_edits`: the app's director
+    path), under a fresh key. The changes are printed per row before anything is
+    drawn; the rows that changed in the redraw are printed after it. A note counts as a change: no
     ``--reroll`` is needed with one.
 
     Stops before anything is paid when nothing the board is drawn from changed
@@ -6208,30 +6128,12 @@ def run_redraw_board(
                 file=out,
             )
         elif note is not None:
-            status, openapi = run.get_optional("/openapi.json")
-            support = regenerate_note_support(status, openapi)
-            if support is not False:
-                extra["note"] = note
-                note_on_redraw = True
-                print(
-                    f"[board] {take_id}: the server takes the note on the redraw and turns it into shot edits."
-                    if support
-                    else f"[board] {take_id}: the server's schema could not be read; sending the note on the redraw "
-                    "(if the server refuses it, the note becomes shot edits first).",
-                    file=out,
-                )
-            else:
-                spine = note_to_shot_edits(
-                    desk,
-                    run,
-                    spine,
-                    episode=episode,
-                    take_id=take_id,
-                    take_count=len(slot.takes),
-                    note=note,
-                    out=out,
-                )
-                state = load_production(desk)
+            extra["note"] = note
+            note_on_redraw = True
+            print(
+                f"[board] {take_id}: the server takes the note on the redraw and turns it into shot edits.",
+                file=out,
+            )
         changed = board_changes(
             state, spine, episode=episode, take_id=take_id, take_count=len(slot.takes)
         )
@@ -6700,24 +6602,6 @@ STALE_DRAW_CODE = "plan_media_spine_version_stale"
 #: ``DramaCastRegenerationRequest`` (fictora-drama #652): ``fresh`` draws the character from the card like a
 #: first plate, with no reference to the old plate.
 FRESH_FIELD = "fresh"
-FRESH_SCHEMA = "DramaCastRegenerationRequest"
-
-
-def fresh_unsupported(openapi: Any) -> bool:
-    """The deploy's ``/openapi.json`` lists the regenerate body and it has no ``fresh`` (an older server).
-
-    Anything unreadable (no doc, no such schema) reads as unknown (``False``):
-    the server's own answer to the request decides then.
-    """
-
-    if not isinstance(openapi, Mapping):
-        return False
-    schema = ((openapi.get("components") or {}).get("schemas") or {}).get(FRESH_SCHEMA)
-    if not isinstance(schema, Mapping) or not isinstance(
-        schema.get("properties"), Mapping
-    ):
-        return False
-    return FRESH_FIELD not in schema["properties"]
 
 
 def fresh_refused(message: str) -> bool:
@@ -6988,10 +6872,8 @@ def run_redraw_plate_with_note(
     fresh
         Send ``"fresh": true`` (fictora-drama #652): draw the character from
         the card like a first plate, without the old plate as a reference. For
-        a plate redrawn by edit that still shows the old look. A deploy whose
-        ``/openapi.json`` lists the regenerate body without ``fresh`` is
-        refused before anything is sent; a 4xx naming ``fresh`` stops with the
-        same plain words (nothing drawn or charged).
+        a plate redrawn by edit that still shows the old look. A 4xx naming
+        ``fresh`` stops with plain words (nothing drawn or charged).
     outfit
         ``this-episode`` or ``from-now-on``: the answer to the server's outfit
         question on this note (fictora-drama #1156). Without it, a note the
@@ -7029,15 +6911,6 @@ def run_redraw_plate_with_note(
     desk, state, run = _desk_session(desk)
     folder, ep = _plates_home(desk)
     try:
-        if fresh:
-            status, doc = run.get_optional("/openapi.json")
-            if 200 <= status < 300 and fresh_unsupported(doc):
-                raise CommandStopped(
-                    fresh_not_here(
-                        f"its /openapi.json {FRESH_SCHEMA} has no `{FRESH_FIELD}`"
-                    )
-                    + " The note was not sent either."
-                )
         spine = run.spine(state.spine_id or "")
         everyone = [
             card
@@ -7874,7 +7747,7 @@ def _run_film(
         print("[film] Sending the film to the server…", file=sys.stderr, flush=True)
         try:
             job = stages.post_video_generation(
-                run, body, idempotency_key=str(pending["key"]), episode=episode
+                run, body, idempotency_key=str(pending["key"])
             )
         except stages.SingleFrameStartRefused as exc:
             # Nothing was admitted: let the unit go and move to a fresh key, so

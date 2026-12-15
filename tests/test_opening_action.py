@@ -2,7 +2,7 @@
 
 Approved item #6: cell 1 often drew a still pose and the action came ~2.5 s in
 (L-20261005-17). The server pins beat 1 and the board's first cell to the
-human's opening action; the kit sends it only to a deploy that takes it.
+human's opening action; the server takes it as an optional field.
 """
 
 from __future__ import annotations
@@ -10,7 +10,6 @@ from __future__ import annotations
 import argparse
 import io
 from pathlib import Path
-from typing import Any
 
 import pytest
 
@@ -24,31 +23,20 @@ from creation.cli_config import (
 )
 from creation.harness.stages_gated import draft_brief_hash, draft_request_body
 from creation.opening_action import (
-    AUTHOR_SCHEMA,
-    DRAFT_SCHEMA,
     OPENING_ACTION_LIMIT,
     OpeningActionRefused,
     clean_opening_action,
-    schema_takes_opening_action,
 )
 from creation.production_config import (
     ProductionConfig,
     load_production_config,
     save_production_config,
 )
-from fake_api import FakeApi, openapi_doc
+from fake_api import FakeApi
 
 AUTHOR = ("POST", "/v1/spines/sp1/pilot-episodes/2/author")
 DRAFTS = "/v1/prompt-video-authoring-drafts"
 KICK = "Mina kicks the kitchen door open"
-
-
-def _doc(schema: str, *, takes: bool) -> dict[str, Any]:
-    doc = openapi_doc()
-    doc["components"]["schemas"][schema] = {
-        "properties": {"spine_version": {}, **({"opening_action": {}} if takes else {})}
-    }
-    return doc
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -67,19 +55,6 @@ def test_the_action_is_one_line_blank_is_none_and_it_is_bounded() -> None:
     assert clean_opening_action("a" * OPENING_ACTION_LIMIT)
     with pytest.raises(OpeningActionRefused, match="at most 200"):
         clean_opening_action("a" * (OPENING_ACTION_LIMIT + 1))
-
-
-def test_the_schema_check_reads_the_deploy_s_own_request() -> None:
-    assert (
-        schema_takes_opening_action(_doc(AUTHOR_SCHEMA, takes=True), AUTHOR_SCHEMA)
-        is True
-    )
-    assert (
-        schema_takes_opening_action(_doc(AUTHOR_SCHEMA, takes=False), AUTHOR_SCHEMA)
-        is False
-    )
-    assert schema_takes_opening_action(openapi_doc(), DRAFT_SCHEMA) is None
-    assert schema_takes_opening_action("not a document", DRAFT_SCHEMA) is None
 
 
 # --- episode 1: on the draft ------------------------------------------------------------------
@@ -131,26 +106,11 @@ def test_step_new_sends_the_opening_action_on_the_draft(
     desk: Path, api: FakeApi
 ) -> None:
     _new_desk(desk, api, KICK)
-    api.routes[("GET", "/openapi.json")] = _doc(DRAFT_SCHEMA, takes=True)
 
     orchestrate.run_step(desk)
 
     posted = api.posted(DRAFTS)
     assert posted and posted[0]["opening_action"] == KICK
-
-
-def test_a_server_without_the_field_stops_the_draft_before_sending(
-    desk: Path, api: FakeApi
-) -> None:
-    _new_desk(desk, api, KICK)
-    api.routes[("GET", "/openapi.json")] = _doc(DRAFT_SCHEMA, takes=False)
-
-    with pytest.raises(
-        (SystemExit, RuntimeError), match="does not take an opening action"
-    ):
-        orchestrate.run_step(desk)
-
-    assert api.posted(DRAFTS) == []
 
 
 # --- episode 2 on: on author --------------------------------------------------------------------
@@ -163,7 +123,6 @@ def _ready(api: FakeApi) -> None:
 
 def test_author_sends_the_opening_action(desk: Path, api: FakeApi) -> None:
     _ready(api)
-    api.routes[("GET", "/openapi.json")] = _doc(AUTHOR_SCHEMA, takes=True)
 
     ec.run_author(
         desk, episode=2, opening_action=" He slams  the phone down ", out=io.StringIO()
@@ -174,27 +133,12 @@ def test_author_sends_the_opening_action(desk: Path, api: FakeApi) -> None:
     ]
 
 
-def test_author_without_one_sends_the_old_body_and_reads_no_schema(
-    desk: Path, api: FakeApi
-) -> None:
+def test_author_without_one_sends_the_old_body(desk: Path, api: FakeApi) -> None:
     _ready(api)
 
     ec.run_author(desk, episode=2, out=io.StringIO())
 
     assert api.posted(AUTHOR[1]) == [{"spine_version": "v5"}]
-    assert not [call for call in api.calls if call[:2] == ("GET", "/openapi.json")]
-
-
-def test_author_stops_before_sending_to_a_server_without_the_field(
-    desk: Path, api: FakeApi
-) -> None:
-    _ready(api)
-    api.routes[("GET", "/openapi.json")] = _doc(AUTHOR_SCHEMA, takes=False)
-
-    with pytest.raises(ec.CommandStopped, match="does not take an opening action"):
-        ec.run_author(desk, episode=2, opening_action=KICK, out=io.StringIO())
-
-    assert api.posted(AUTHOR[1]) == []
 
 
 def test_author_refuses_an_overlong_action_before_anything_is_sent(

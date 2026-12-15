@@ -18,15 +18,13 @@ from conftest import set_phase
 from creation import episode_commands as ec
 from creation.board_note import (
     note_refused_by_server,
-    regenerate_note_support,
-    regenerate_takes_note,
     take_patch,
 )
 from creation.cli_produce import main as produce_main
 from creation.ops.state import episode_by_ordinal, load_series
 from creation.production_state import load_production
 from creation.spine_view import frames_by_set, frames_digest
-from fake_api import FakeApi, openapi_doc
+from fake_api import FakeApi
 
 REGEN = "/v1/spines/sp1/episodes/1/boards/1/regenerate"
 TURNS = "/v1/spines/sp1/director/turns"
@@ -56,6 +54,19 @@ def _regen_routes(api: FakeApi) -> None:
     api.routes[("GET", "/v1/spines/sp1/episodes/1/boards/exposure")] = {
         "boards": [{"set_index": 1, "mean_percent": 30.0}]
     }
+
+
+def _server_refuses_note(api: FakeApi) -> None:
+    """An older server: a redraw carrying ``note`` is refused (422), a plain one is drawn."""
+
+    accepts = api.routes[("POST", REGEN)]
+
+    def older_server(method: str, path: str, body: dict | None) -> dict:
+        if body and "note" in body:
+            raise _NOTE_REFUSED
+        return accepts(method, path, body)
+
+    api.routes[("POST", REGEN)] = older_server
 
 
 def _cascade_routes(api: FakeApi) -> None:
@@ -100,11 +111,12 @@ def _call_order(api: FakeApi, path: str) -> int:
     )
 
 
-def test_a_note_becomes_shot_edits_through_the_director_is_printed_per_row_then_redrawn(
+def test_a_refused_note_becomes_shot_edits_through_the_director_is_printed_per_row_then_redrawn(
     desk: Path, api: FakeApi
 ) -> None:
     _record_digest(desk, api)
     _regen_routes(api)
+    _server_refuses_note(api)
     _cascade_routes(api)
     api.routes[("POST", TURNS)] = _turn(
         {
@@ -151,7 +163,9 @@ def test_a_note_becomes_shot_edits_through_the_director_is_printed_per_row_then_
         {"item_id": "regen_board_episode_01_set01", "selected": False}
     ]
     # The edit lands before the redraw is sent.
-    assert _call_order(api, "/v1/spines/sp1/cascade/execute") < _call_order(api, REGEN)
+    assert _call_order(api, "/v1/spines/sp1/cascade/execute") < max(
+        i for i, (m, p, _, _) in enumerate(api.calls) if m == "POST" and p == REGEN
+    )
     text = out.getvalue()
     assert "t1 shot changes from the note" in text
     assert (
@@ -161,9 +175,7 @@ def test_a_note_becomes_shot_edits_through_the_director_is_printed_per_row_then_
     assert f"now: {NEW_INTENT}" in text
     assert "left out: beat_ep_02_01 is not in this take" in text
     assert "rows that changed in this redraw" in text and "medium two-shot" in text
-    assert "notes" not in (api.posted(REGEN)[0] or {}) and "note" not in (
-        api.posted(REGEN)[0] or {}
-    )
+    assert "note" not in (api.posted(REGEN)[-1] or {})
     assert episode_by_ordinal(load_series(desk), 1).spend_usd == pytest.approx(0.30)
 
 
@@ -172,44 +184,19 @@ def test_a_note_that_changes_no_shot_stops_before_anything_is_drawn(
 ) -> None:
     _record_digest(desk, api)
     _regen_routes(api)
+    _server_refuses_note(api)
     api.routes[("POST", TURNS)] = _turn(reply="Which part of the take do you mean?")
 
     with pytest.raises(ec.CommandStopped, match="did not change any shot of t1"):
         ec.run_redraw_board(desk, episode=1, take_id="t1", note=NOTE, out=io.StringIO())
 
-    assert api.posted(REGEN) == []
+    assert [b for b in api.posted(REGEN) if b and "note" not in b] == []
     assert episode_by_ordinal(load_series(desk), 1).spend_usd == 0.0
 
 
-def _note_on_redraw_deploy(api: FakeApi) -> None:
-    doc = openapi_doc()
-    doc["components"]["schemas"]["DramaBoardRegenerateRequest"] = {
-        "properties": {"note": {}, "episode_count": {}}
-    }
-    doc["paths"] = {
-        "/v1/spines/{spine_id}/episodes/{ordinal}/boards/{set_index}/regenerate": {
-            "post": {
-                "requestBody": {
-                    "content": {
-                        "application/json": {
-                            "schema": {
-                                "$ref": "#/components/schemas/DramaBoardRegenerateRequest"
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-    api.routes[("GET", "/openapi.json")] = doc
-
-
-def test_a_deploy_whose_regenerate_route_takes_a_note_gets_it_on_the_redraw(
-    desk: Path, api: FakeApi
-) -> None:
+def test_the_note_goes_on_the_redraw(desk: Path, api: FakeApi) -> None:
     _record_digest(desk, api)
     _regen_routes(api)
-    _note_on_redraw_deploy(api)
     out = io.StringIO()
 
     ec.run_redraw_board(desk, episode=1, take_id="t1", note=NOTE, out=out)
@@ -243,7 +230,6 @@ def test_a_note_the_server_needs_detail_on_books_nothing_keeps_the_board_and_pri
 ) -> None:
     _record_digest(desk, api)
     _regen_routes(api)
-    _note_on_redraw_deploy(api)
     api.jobs["job_redraw"] = _outcome(
         reason_code="note_needs_detail",
         not_applied_reason="The note needs a little more detail.",
@@ -275,7 +261,6 @@ def test_a_note_that_changed_nothing_on_the_server_books_nothing_and_says_why(
 ) -> None:
     _record_digest(desk, api)
     _regen_routes(api)
-    _note_on_redraw_deploy(api)
     api.jobs["job_redraw"] = _outcome(reason_code="note_changed_nothing")
     out = io.StringIO()
 
@@ -295,7 +280,6 @@ def test_a_note_that_moved_the_shot_plan_resaves_the_spine_drawn_or_not(
 ) -> None:
     _record_digest(desk, api)
     _regen_routes(api)
-    _note_on_redraw_deploy(api)
     api.spine_doc["beats"][0]["shot_plan"] = [{"size": "close-up", "subject": "Hana"}]
     api.jobs["job_redraw"] = _outcome(
         reason_code="note_changed_nothing",
@@ -329,7 +313,6 @@ def test_an_older_deploy_without_the_drawn_field_redraws_and_books_as_before(
 ) -> None:
     _record_digest(desk, api)
     _regen_routes(api)
-    _note_on_redraw_deploy(api)
     api.jobs["job_redraw"] = {
         "status": "completed",
         "output": {
@@ -418,9 +401,7 @@ def test_the_note_alone_is_enough_and_becomes_the_label(
     assert redraw["cause"] == NOTE and redraw["note"] == NOTE
 
 
-def test_helpers_read_the_deploy_and_the_turn_conservatively() -> None:
-    assert regenerate_takes_note(openapi_doc()) is False
-    assert regenerate_takes_note(None) is False
+def test_a_turn_with_only_done_steps_leaves_nothing_to_apply() -> None:
     done = {
         "steps": [
             {
@@ -456,22 +437,14 @@ _NOTE_REFUSED = SystemExit(
 )
 
 
-def test_an_unreadable_schema_tries_the_note_and_falls_back_to_shot_edits_on_a_422(
+def test_a_server_that_refuses_the_note_gets_it_as_shot_edits_under_a_fresh_key(
     desk: Path, api: FakeApi
 ) -> None:
     _record_digest(desk, api)
     _regen_routes(api)
     _cascade_routes(api)
     _note_turn(api)
-    accepts_note = api.routes[("POST", REGEN)]
-
-    def older_server(method: str, path: str, body: dict | None) -> dict:
-        if body and "note" in body:
-            raise _NOTE_REFUSED
-        return accepts_note(method, path, body)
-
-    api.routes[("POST", REGEN)] = older_server
-    api.routes[("GET", "/openapi.json")] = SystemExit("HTTP 404 GET /openapi.json")
+    _server_refuses_note(api)
     out = io.StringIO()
 
     ec.run_redraw_board(desk, episode=1, take_id="t1", note=NOTE, out=out)
@@ -490,12 +463,9 @@ def test_an_unreadable_schema_tries_the_note_and_falls_back_to_shot_edits_on_a_4
     assert redraw["note"] == NOTE and redraw["reroll"] is False
 
 
-def test_an_unreadable_schema_on_a_server_that_takes_the_note_sends_it_once(
-    desk: Path, api: FakeApi
-) -> None:
+def test_a_server_that_takes_the_note_gets_it_once(desk: Path, api: FakeApi) -> None:
     _record_digest(desk, api)
     _regen_routes(api)
-    api.routes[("GET", "/openapi.json")] = SystemExit("HTTP 404 GET /openapi.json")
 
     ec.run_redraw_board(desk, episode=1, take_id="t1", note=NOTE, out=io.StringIO())
 
@@ -508,7 +478,6 @@ def test_a_refusal_that_is_not_about_the_note_is_not_retried(
 ) -> None:
     _record_digest(desk, api)
     _regen_routes(api)
-    api.routes[("GET", "/openapi.json")] = SystemExit("HTTP 404 GET /openapi.json")
     api.routes[("POST", REGEN)] = SystemExit(
         "HTTP 409 POST /v1/…/regenerate: board_not_drawn: take 1 has no board yet"
     )
@@ -520,7 +489,7 @@ def test_a_refusal_that_is_not_about_the_note_is_not_retried(
     assert api.posted(TURNS) == []
 
 
-def test_the_note_refusal_and_schema_helpers() -> None:
+def test_the_note_refusal_helper() -> None:
     assert note_refused_by_server(_NOTE_REFUSED.code) is True
     assert (
         note_refused_by_server(
@@ -533,9 +502,6 @@ def test_the_note_refusal_and_schema_helpers() -> None:
         is False
     )
     assert note_refused_by_server(None) is False
-    assert regenerate_note_support(404, None) is None
-    assert regenerate_note_support(200, "not json") is None
-    assert regenerate_note_support(200, openapi_doc()) is False
 
 
 def test_a_second_redraw_with_a_new_note_while_one_runs_stops_and_sends_nothing(
@@ -547,7 +513,6 @@ def test_a_second_redraw_with_a_new_note_while_one_runs_stops_and_sends_nothing(
 
     _record_digest(desk, api)
     _regen_routes(api)
-    _note_on_redraw_deploy(api)
     state = load_production(desk)
     unit = "boards-ep01-t1-redraw"
     state.pending[unit] = {
@@ -570,7 +535,6 @@ def test_a_redraw_saves_its_note_on_the_unit_it_runs_under(
 ) -> None:
     _record_digest(desk, api)
     _regen_routes(api)
-    _note_on_redraw_deploy(api)
     seen: list[Any] = []
     regenerate = api.routes[("POST", REGEN)]
 

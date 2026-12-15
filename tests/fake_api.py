@@ -147,27 +147,12 @@ def spine_fixture(
 Handler = Callable[[str, str, dict[str, Any] | None], Any]
 
 
-def openapi_doc(
-    *,
-    episode_ordinal: bool = True,
-    one_take_estimate: bool = True,
-) -> dict[str, Any]:
-    """The slice of ``/openapi.json`` the kit reads: which request fields the deploy accepts."""
+def capabilities_doc(**edit_limits: Any) -> dict[str, Any]:
+    """A ``GET /v1/capabilities`` answer; with ``edit_limits`` it is a deploy that sends them."""
 
-    film = {"episode_count": {}, "reroll_take_index": {}, "seed_attempt": {}}
-    if episode_ordinal:
-        film["episode_ordinal"] = {}
-    estimate = {"spine_version": {}, "episode_ids": {}}
-    if one_take_estimate:
-        estimate["reroll_take_index"] = {}
-    doc: dict[str, Any] = {
-        "components": {
-            "schemas": {
-                "DramaVideoGenerationCreateRequest": {"properties": film},
-                "DramaBatchEstimateRequest": {"properties": estimate},
-            }
-        }
-    }
+    doc: dict[str, Any] = {"schema_version": "fictora.drama-capabilities.v1"}
+    if edit_limits:
+        doc["edit_limits"] = edit_limits
     return doc
 
 
@@ -182,7 +167,7 @@ class FakeApi:
         self.spine_doc = spine if spine is not None else spine_fixture()
         self.calls: list[tuple[str, str, dict[str, Any] | None, str | None]] = []
         self.routes: dict[tuple[str, str], Any] = {
-            ("GET", "/openapi.json"): openapi_doc()
+            ("GET", "/v1/capabilities"): capabilities_doc()
         }
         self.jobs: dict[str, dict[str, Any]] = {}
         self.polled: list[tuple[str, bool]] = []

@@ -10,7 +10,6 @@ from fake_api import FakeApi
 from test_redraw_board_note import (
     NOTE,
     REGEN,
-    _note_on_redraw_deploy,
     _record_digest,
     _regen_routes,
 )
@@ -35,7 +34,6 @@ def test_a_note_redraw_warns_about_restaging_and_lists_the_rows_before_paying(
 ) -> None:
     _record_digest(desk, api)
     _regen_routes(api)
-    _note_on_redraw_deploy(api)
     out = io.StringIO()
     seen = _said_before_the_draw(api, out)
 
