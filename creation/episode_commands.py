@@ -198,12 +198,11 @@ from creation.board_note import (
     take_patch,
 )
 from creation.board_note import take_beats as board_take_beats
+from creation.capabilities import CAPABILITIES_PATH, edit_limits
 from creation.expression import (
-    CAPABILITIES_PATH,
     OLDER_SERVER,
     ExpressionError,
     beat_expression,
-    edit_limits,
     expression_options,
     resolve_expression,
     vocabulary_lines,

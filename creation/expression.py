@@ -12,9 +12,6 @@ The kit checks the kind against the deploy's own list before it sends
 anything, and refuses on a deploy that has no ``/v1/capabilities`` instead of
 sending a field the server would drop.
 
-The same route carries ``edit_limits`` (:func:`edit_limits`): the longest
-direction line, the line deliveries and the frame brief fields the deploy takes.
-
 Every kind may go on any beat: the scene decides, not the genre (founder
 decision 2026-09-29), so a comedy kind on a serious story is never refused.
 One thing stays open on the server: the request does not say whose face
@@ -26,12 +23,8 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-import httpx
+from creation.capabilities import CAPABILITIES_PATH, CAPABILITIES_SCHEMA
 
-#: The route that lists the library.
-CAPABILITIES_PATH = "/v1/capabilities"
-#: The ``schema_version`` the kit reads.
-CAPABILITIES_SCHEMA = "fictora.drama-capabilities.v1"
 #: What ``--expression`` takes to clear a beat's request.
 CLEAR_WORDS = frozenset({"none", "null", "clear"})
 
@@ -45,49 +38,6 @@ OLDER_SERVER = (
 
 class ExpressionError(ValueError):
     """An expression the deploy does not offer, or a deploy that has none; the message says which."""
-
-
-def edit_limits(run: Any) -> dict[str, Any] | None:
-    """The ``edit_limits`` block of ``GET /v1/capabilities``, each entry checked, or ``None``.
-
-    Parameters
-    ----------
-    run
-        Session with ``get_optional(path) -> (status, body)``.
-
-    Returns
-    -------
-    dict[str, Any] | None
-        ``direction_line_max`` (positive int), ``line_deliveries`` and
-        ``frame_brief_fields`` (non-empty lists of text), each present only when the
-        deploy sent it in that shape. ``None`` when the route does not answer, or
-        sends no ``edit_limits`` (an older deploy), or cannot be read: the caller's own defaults hold.
-    """
-
-    try:
-        status, body = run.get_optional(CAPABILITIES_PATH)
-    except (SystemExit, httpx.HTTPError):
-        return None
-    block = (
-        body.get("edit_limits")
-        if 200 <= status < 300 and isinstance(body, Mapping)
-        else None
-    )
-    if not isinstance(block, Mapping):
-        return None
-    limits: dict[str, Any] = {}
-    line_max = block.get("direction_line_max")
-    if isinstance(line_max, int) and not isinstance(line_max, bool) and line_max > 0:
-        limits["direction_line_max"] = line_max
-    for key in ("line_deliveries", "frame_brief_fields"):
-        names = block.get(key)
-        if (
-            isinstance(names, list)
-            and names
-            and all(isinstance(name, str) and name for name in names)
-        ):
-            limits[key] = list(names)
-    return limits or None
 
 
 def expression_options(payload: Any) -> list[dict[str, Any]]:
@@ -218,7 +168,6 @@ __all__ = [
     "OLDER_SERVER",
     "ExpressionError",
     "beat_expression",
-    "edit_limits",
     "expression_options",
     "resolve_expression",
     "vocabulary_lines",

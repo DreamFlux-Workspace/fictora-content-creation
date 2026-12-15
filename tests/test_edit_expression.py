@@ -10,10 +10,10 @@ import pytest
 
 from creation import episode_commands as ec
 from creation.cli_produce import main as produce_main
+from creation.capabilities import edit_limits
 from creation.expression import (
     ExpressionError,
     expression_options,
-    edit_limits,
     resolve_expression,
 )
 from creation.spine_view import script_lines, shot_list_lines
