@@ -15,8 +15,9 @@ from conftest import set_phase
 from creation import orchestrate
 from creation.cli_produce import main as produce_main
 from creation.ops.state import episode_by_ordinal, load_series
-from creation.production_state import load_production
-from fake_api import FakeApi, png_bytes
+from creation.ops.floor import init_series_desk
+from creation.production_state import ProductionState, load_production, save_production
+from fake_api import FakeApi, png_bytes, spine_fixture
 
 APPROVE = "/v1/spines/sp1/episodes/1/boards/approve"
 
@@ -99,3 +100,47 @@ def test_a_first_approve_records_this_episodes_board_not_a_stale_one(
 
     take = episode_by_ordinal(load_series(desk), 1).takes[0]
     assert take.board.status == "approved" and board.name in str(take.board.path)
+
+
+def test_an_explicit_path_wins_over_the_newest_board(desk: Path, api: FakeApi) -> None:
+    _redrawn_board(desk, api)
+    reviewed = desk / "ep01" / "boards" / "board-ep01-t1-v1.png"
+    reviewed.write_bytes(png_bytes())
+    set_phase(
+        desk, "wait_board", board_paths={"t1": "ep01/boards/board-ep01-t1-v2.png"}
+    )
+
+    orchestrate.approve_gate(desk, gate="board", path=reviewed)
+
+    take = episode_by_ordinal(load_series(desk), 1).takes[0]
+    assert reviewed.name in str(take.board.path)
+
+
+def test_an_explicit_path_wins_on_a_reapproval_too(desk: Path, api: FakeApi) -> None:
+    _redrawn_board(desk, api)
+    reviewed = desk / "ep01" / "boards" / "board-ep01-t1-v1.png"
+    reviewed.write_bytes(png_bytes())
+    set_phase(desk, "complete", board_paths={"t1": "ep01/boards/board-ep01-t1-v2.png"})
+
+    orchestrate.approve_gate(desk, gate="board", path=reviewed)
+
+    take = episode_by_ordinal(load_series(desk), 1).takes[0]
+    assert reviewed.name in str(take.board.path)
+
+
+def test_one_path_for_a_two_take_episode_is_refused_before_the_server_is_asked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    desk = init_series_desk(tmp_path, "Two Takes", band="30s", episode_count=1)
+    state = ProductionState(
+        session_id="s", prompt="p", preset_id="x", preset_version="1", spine_id="sp1"
+    )
+    state.phase = "wait_board"
+    save_production(desk, state)
+    fake = FakeApi(desk / "ep01" / "api", spine=spine_fixture())
+    monkeypatch.setattr(orchestrate, "_open_run", lambda _desk, _state: fake)
+
+    with pytest.raises(ValueError, match="2 takes"):
+        orchestrate.approve_gate(desk, gate="board", path=desk / "board.png")
+
+    assert not [c for c in fake.calls if c[0] == "POST"]

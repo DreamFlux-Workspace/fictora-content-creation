@@ -504,7 +504,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--path",
         type=Path,
         default=None,
-        help="Board file reviewed (default: the boards step made). "
+        help="Board file reviewed, one-take episodes only (default: each take's newest board). "
         "Look: the look-frame-vN file chosen (default: the newest).",
     )
     ap.add_argument(

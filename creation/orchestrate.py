@@ -3492,6 +3492,23 @@ def _newest_board(desk: Path, episode: int, take_id: str) -> Path | None:
     return found[-1] if found else None
 
 
+def _board_image(
+    desk: Path, ep: int, take_id: str, stored: str | None, path: Path | None
+) -> Path | None:
+    """The board a take's yes records: the file named with --path, else this episode's newest, else the desk's record."""
+    return (
+        path or _newest_board(desk, ep, take_id) or (desk / stored if stored else None)
+    )
+
+
+def _one_board_path(path: Path | None, ep: int, takes: int) -> None:
+    if path is not None and takes > 1:
+        raise ValueError(
+            f"--path names one board file, but episode {ep} has {takes} takes; "
+            "leave it off and each take's newest board is used"
+        )
+
+
 def reapprove_boards(
     desk: Path,
     *,
@@ -3547,16 +3564,13 @@ def reapprove_boards(
         )
     slot = episode_by_ordinal(load_series(desk), ep)
     images: dict[str, Path] = {}
+    _one_board_path(path, ep, len(slot.takes))
     for take in slot.takes:
         stored = state.board_paths.get(take.take_id) if ep == current else None
-        image = (
-            _newest_board(desk, ep, take.take_id)
-            or (desk / stored if stored else None)
-            or path
-        )
+        image = _board_image(desk, ep, take.take_id, stored, path)
         if image is None:
             raise ValueError(
-                f"no board on the desk for {take.take_id}; pass --path to the board file reviewed"
+                f"no board on the desk for {take.take_id}; draw it with fictora-produce step, or for a one-take episode pass --path to the board file reviewed"
             )
         images[take.take_id] = image
     tag = f"ep{ep:02d}-boards-reapprove-{uuid.uuid4().hex[:8]}"
@@ -3746,6 +3760,8 @@ def approve_gate(
         if gate == "board":
             if state.phase != "wait_board":
                 raise RuntimeError(f"expected wait_board, got {state.phase}")
+            slot = episode_by_ordinal(load_series(desk), ep)
+            _one_board_path(path, ep, len(slot.takes))
             spine = run.spine(state.spine_id or "")
             approve_episode_boards(
                 run,
@@ -3754,19 +3770,15 @@ def approve_gate(
                 episode=ep,
                 accept_dim=bool(accept_dim),
             )
-            slot = episode_by_ordinal(load_series(desk), ep)
             recorded: list[str] = []
             for take in slot.takes:
-                # This episode's newest board first: the desk's record can still name the last episode's.
-                stored = state.board_paths.get(take.take_id)
-                image = (
-                    _newest_board(desk, ep, take.take_id)
-                    or (desk / stored if stored else None)
-                    or path
+                # The desk's record can still name the last episode's board, so it comes last.
+                image = _board_image(
+                    desk, ep, take.take_id, state.board_paths.get(take.take_id), path
                 )
                 if image is None:
                     raise ValueError(
-                        f"no board recorded for {take.take_id}; pass --path to the board file reviewed"
+                        f"no board recorded for {take.take_id}; draw it with fictora-produce step, or for a one-take episode pass --path to the board file reviewed"
                     )
                 approve_board(desk, episode=ep, take_id=take.take_id, image=Path(image))
                 recorded.append(take.take_id)
