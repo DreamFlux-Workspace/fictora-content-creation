@@ -11,9 +11,9 @@ prints those as they are. What follows is the fallback for an older deploy.
 contract refuses with a fixed message and no details ("The story spine patch
 is invalid.", "The cascade preview edit is invalid."): the server keeps the
 historical 400 copy for those routes and drops pydantic's field errors. The
-kit knows what it sent, so it says which fields the edit changed, checks each
-against the deploy's ``/openapi.json`` (an enum field set to a value the
-schema does not list is named with the values it takes), and names the fields
+kit knows what it sent, so it says which fields the edit changed, checks
+``cell_role`` and ``delivery`` against the values they take (an enum field set to
+a value outside them is named with the values it takes), and names the fields
 that are known to be strict (``cell_role``, ``reaction_kind``,
 ``reaction_cast_id``, the lists that need one item).
 """
@@ -28,15 +28,11 @@ from typing import Any
 
 #: The refusal code both routes answer for a request the contract refuses.
 INVALID_PATCH = "invalid_patch"
-#: OpenAPI schema (suffix) of what ``--set`` edits: a frame's brief, a beat's motion direction.
-FRAME_BRIEF_SCHEMA = "DramaFrameVisualBrief"
-BEAT_DIRECTION_SCHEMA = "DramaMotionDirection"
-
-#: Values a frame's ``cell_role`` takes when the schema cannot be read (fictora-drama ``DramaFrameCellRole``).
+#: Values a frame's ``cell_role`` takes (fictora-drama ``DramaFrameCellRole``).
 CELL_ROLES = ("anchor", "reaction", "action", "insert", "cover")
 
-#: How a speaker plays a beat's line (``DramaMotionDirection.delivery``) when the deploy's schema cannot be
-#: read (fictora-drama ``DramaLineDelivery``). ``null`` is a plain delivery.
+#: How a speaker plays a beat's line (``DramaMotionDirection.delivery``) when the deploy does not list
+#: its own (fictora-drama ``DramaLineDelivery``). ``null`` is a plain delivery.
 LINE_DELIVERIES = (
     "laughing",
     "excited",
@@ -66,7 +62,7 @@ STRICT_FIELDS: dict[str, str] = {
     "palette": "a list with at least one item, none blank",
     "continuity_invariants": "a list with at least one item, none blank",
     "chain": "a list of one to six steps, none blank",
-    "camera_move": "a camera move token the deploy lists (see its /openapi.json)",
+    "camera_move": "a camera move token the deploy lists",
     "camera": "an object {move, intensity, end_framing} on a beat's motion direction",
     "delivery": "one of "
     + ", ".join(LINE_DELIVERIES)
@@ -128,106 +124,13 @@ def changed_fields(changed: Sequence[str]) -> list[str]:
     return found
 
 
-def _resolve(schemas: Mapping[str, Any], node: Any) -> Any:
-    """Follow ``$ref`` and a nullable ``anyOf`` down to the one schema that is not ``null``."""
-
-    for _ in range(8):
-        if not isinstance(node, Mapping):
-            return None
-        ref = node.get("$ref")
-        if isinstance(ref, str):
-            node = schemas.get(ref.rsplit("/", 1)[-1])
-            continue
-        options = [
-            option
-            for option in node.get("anyOf") or node.get("oneOf") or []
-            if isinstance(option, Mapping) and option.get("type") != "null"
-        ]
-        if len(options) == 1 and "properties" not in node and "enum" not in node:
-            node = options[0]
-            continue
-        return node
-    return None
-
-
-def _schema(openapi: Any, name: str) -> tuple[Mapping[str, Any], Any]:
-    if not isinstance(openapi, Mapping):
-        return {}, None
-    schemas = (openapi.get("components") or {}).get("schemas") or {}
-    if not isinstance(schemas, Mapping):
-        return {}, None
-    for key, value in schemas.items():
-        if str(key) == name or str(key).endswith(name):
-            return schemas, value
-    return schemas, None
-
-
-def schema_fields(openapi: Any, root: str) -> frozenset[str] | None:
-    """Every field the deploy's schema ``root`` takes, as its ``/openapi.json`` lists them.
+def delivery_values(deliveries: Sequence[str] | None) -> tuple[list[str], str]:
+    """The ``delivery`` values a beat takes: the deploy's own list when it sent one, else the kit's.
 
     Parameters
     ----------
-    openapi
-        ``/openapi.json`` as read from the deploy (anything else reads as unknown).
-    root
-        :data:`FRAME_BRIEF_SCHEMA` or :data:`BEAT_DIRECTION_SCHEMA`.
-
-    Returns
-    -------
-    frozenset[str] | None
-        The field names, or ``None`` when the schema does not say.
-    """
-
-    schemas, node = _schema(openapi, root)
-    node = _resolve(schemas, node)
-    properties = node.get("properties") if isinstance(node, Mapping) else None
-    if not isinstance(properties, Mapping) or not properties:
-        return None
-    return frozenset(str(name) for name in properties)
-
-
-def allowed_values(openapi: Any, root: str, path: str) -> list[str] | None:
-    """The enum an edited field takes, as the deploy's ``/openapi.json`` lists it.
-
-    Parameters
-    ----------
-    openapi
-        ``/openapi.json`` as read from the deploy (anything else reads as unknown).
-    root
-        :data:`FRAME_BRIEF_SCHEMA` or :data:`BEAT_DIRECTION_SCHEMA`.
-    path
-        Dotted field path (a number steps into a list's items).
-
-    Returns
-    -------
-    list[str] | None
-        The values, or ``None`` when the field is not an enum or the schema does not say.
-    """
-
-    schemas, node = _schema(openapi, root)
-    node = _resolve(schemas, node)
-    for part in path.split("."):
-        if node is None:
-            return None
-        if part.isdigit():
-            node = _resolve(schemas, node.get("items"))
-            continue
-        node = _resolve(schemas, (node.get("properties") or {}).get(part))
-    if not isinstance(node, Mapping):
-        return None
-    values = node.get("enum")
-    if isinstance(values, list) and values:
-        return [str(value) for value in values]
-    return None
-
-
-def delivery_values(openapi: Any) -> tuple[list[str], str]:
-    """The ``delivery`` values a beat takes: the deploy's own list when its schema says, else the kit's.
-
-    Parameters
-    ----------
-    openapi
-        ``/openapi.json`` as read from the deploy (anything else reads as unknown).
+    deliveries
+        ``edit_limits.line_deliveries`` from the deploy's capabilities (``None`` when it sent none).
 
     Returns
     -------
@@ -235,9 +138,8 @@ def delivery_values(openapi: Any) -> tuple[list[str], str]:
         The values, and where they came from (said in the refusal).
     """
 
-    read = allowed_values(openapi, BEAT_DIRECTION_SCHEMA, "delivery")
-    if read:
-        return read, "this deploy's /openapi.json"
+    if deliveries:
+        return list(deliveries), "this deploy's capabilities"
     return list(LINE_DELIVERIES), "the kit's list"
 
 
@@ -286,8 +188,6 @@ def explain_invalid_patch(
     message: str,
     patch: Mapping[str, Any],
     changed: Sequence[str],
-    *,
-    openapi: Any = None,
 ) -> str | None:
     """Say which fields a refused beat or frame edit carried, and which of them are likely at fault.
 
@@ -299,8 +199,6 @@ def explain_invalid_patch(
         What was sent (``{"frames": [...]}`` or ``{"beats": [...]}``).
     changed
         The edit's change lines.
-    openapi
-        The deploy's ``/openapi.json`` when it could be read.
 
     Returns
     -------
@@ -312,13 +210,9 @@ def explain_invalid_patch(
     """
 
     if patch.get("frames"):
-        entry, root, holder = patch["frames"][0], FRAME_BRIEF_SCHEMA, "visual_brief"
+        entry, holder = patch["frames"][0], "visual_brief"
     elif patch.get("beats"):
-        entry, root, holder = (
-            patch["beats"][0],
-            BEAT_DIRECTION_SCHEMA,
-            "motion_direction",
-        )
+        entry, holder = patch["beats"][0], "motion_direction"
     else:
         return None
     code = refusal_code(message)
@@ -354,11 +248,13 @@ def explain_invalid_patch(
         leaf = path.split(".")[-1]
         top = path.split(".")[0]
         value = _value_at(body, path)
-        allowed = allowed_values(openapi, root, path)
-        if allowed is None and leaf == "cell_role":
-            allowed = list(CELL_ROLES)
-        if allowed is None and leaf == "delivery":
-            allowed = list(LINE_DELIVERIES)
+        allowed = (
+            list(CELL_ROLES)
+            if leaf == "cell_role"
+            else list(LINE_DELIVERIES)
+            if leaf == "delivery"
+            else None
+        )
         if allowed is not None and value is not None and str(value) not in allowed:
             suspects.append(
                 f"    {path} = {value!r} is not a value the server takes: {', '.join(allowed)}"

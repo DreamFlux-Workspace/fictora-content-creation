@@ -19,7 +19,6 @@ from fake_api import FakeApi
 from test_redraw_board_note import (
     NOTE,
     REGEN,
-    _note_on_redraw_deploy,
     _record_digest,
     _regen_routes,
 )
@@ -50,7 +49,6 @@ def test_a_cancelled_or_failed_saved_redraw_starts_fresh_with_its_note(
 ) -> None:
     _record_digest(desk, api)
     _regen_routes(api)
-    _note_on_redraw_deploy(api)
     _saved(desk)
     api.routes[("GET", OLD)] = {"id": "job_old", "status": status}
     api.jobs["job_old"] = {"status": status}

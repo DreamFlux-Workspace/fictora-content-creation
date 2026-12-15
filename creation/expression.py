@@ -9,9 +9,8 @@ frames of its row on a row board), so the board prompt draws its marks and the
 take prompt plays it.
 
 The kit checks the kind against the deploy's own list before it sends
-anything, and refuses on a deploy older than the field (its
-``/openapi.json`` beat patch has no ``reaction_kind``, or it has no
-``/v1/capabilities``) instead of sending a field the server would drop.
+anything, and refuses on a deploy that has no ``/v1/capabilities`` instead of
+sending a field the server would drop.
 
 Every kind may go on any beat: the scene decides, not the genre (founder
 decision 2026-09-29), so a comedy kind on a serious story is never refused.
@@ -24,14 +23,8 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from creation.harness.stages_gated import _schema_has
+from creation.capabilities import CAPABILITIES_PATH, CAPABILITIES_SCHEMA
 
-#: The route that lists the library.
-CAPABILITIES_PATH = "/v1/capabilities"
-#: The ``schema_version`` the kit reads.
-CAPABILITIES_SCHEMA = "fictora.drama-capabilities.v1"
-#: The OpenAPI schema (suffix) for one beat of a spine patch.
-BEAT_PATCH_SCHEMA = "DramaBeatPatch"
 #: What ``--expression`` takes to clear a beat's request.
 CLEAR_WORDS = frozenset({"none", "null", "clear"})
 
@@ -45,23 +38,6 @@ OLDER_SERVER = (
 
 class ExpressionError(ValueError):
     """An expression the deploy does not offer, or a deploy that has none; the message says which."""
-
-
-def server_takes_expression(openapi: Any) -> bool | None:
-    """Whether the deploy's spine patch takes ``beats[].reaction_kind``.
-
-    Parameters
-    ----------
-    openapi
-        ``/openapi.json`` as read from the deploy.
-
-    Returns
-    -------
-    bool | None
-        ``True`` it does, ``False`` an older deploy, ``None`` the schema is not there to say.
-    """
-
-    return _schema_has(openapi, BEAT_PATCH_SCHEMA, "reaction_kind")
 
 
 def expression_options(payload: Any) -> list[dict[str, Any]]:
@@ -186,7 +162,6 @@ def beat_expression(beat: Mapping[str, Any]) -> str | None:
 
 
 __all__ = [
-    "BEAT_PATCH_SCHEMA",
     "CAPABILITIES_PATH",
     "CAPABILITIES_SCHEMA",
     "CLEAR_WORDS",
@@ -195,6 +170,5 @@ __all__ = [
     "beat_expression",
     "expression_options",
     "resolve_expression",
-    "server_takes_expression",
     "vocabulary_lines",
 ]

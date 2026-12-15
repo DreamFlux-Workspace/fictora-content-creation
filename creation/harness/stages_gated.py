@@ -18,21 +18,13 @@ from creation.harness.http_util import (
 )
 from creation import stylised_only
 from creation.harness_flags import (
-    HarnessFlagsRefused,
     harness_flags_refusal,
     harness_flags_text,
-    require_harness_flags_support,
 )
-from creation.harness.video_enrol_errors import server_refused_episode_ordinal_field
 from creation.desk_media_urls import drawn_cast_rows
 from creation.film_spend import quote_line, read_kit_spend
 from creation.harness.session import DramaApiRunSession
 from creation.spine_view import board_assets, episode_id_for
-from creation.opening_action import (
-    DRAFT_SCHEMA,
-    OpeningActionRefused,
-    require_opening_action_support,
-)
 from creation.harness.visual_first_ep1 import (
     approve_ep1_boards,
     measure_ep1_board_exposure,
@@ -196,11 +188,9 @@ def start_draft(
     prompt, preset_id, preset_version, band, video_lane, spoken_language, locale, delivery_format
         As :func:`draft_request_body`.
     opening_action
-        As :func:`draft_request_body`. Checked against the deploy's ``/openapi.json`` first: a
-        server without the field stops the draft before anything is sent.
+        As :func:`draft_request_body`.
     harness_flags
-        As :func:`draft_request_body`, printed before the draft and checked against
-        ``/openapi.json`` the same way.
+        As :func:`draft_request_body`, printed before the draft.
     deadline_seconds
         Plan poll cap.
     accept_notices
@@ -259,19 +249,10 @@ def start_draft(
         opening_action=opening_action,
         harness_flags=harness_flags,
     )
-    if opening_action:
-        try:
-            require_opening_action_support(run, DRAFT_SCHEMA, label="draft")
-        except OpeningActionRefused as exc:
-            raise SystemExit(str(exc)) from exc
     if harness_flags:
         print(
             f"Harness flags on this story's draft: {harness_flags_text(harness_flags)}"
         )
-        try:
-            require_harness_flags_support(run)
-        except HarnessFlagsRefused as exc:
-            raise SystemExit(str(exc)) from exc
     run.save("01_draft_request.json", body)
 
     last_plan: dict[str, Any] = {}
@@ -852,58 +833,7 @@ def estimate_batch(
     return estimate
 
 
-#: Said, and nothing is sent, when the deployed API cannot film one episode alone.
-OLD_SERVER_FILM = (
-    "The deployed Drama API does not film one episode alone yet (no `episode_ordinal` on "
-    "POST /v1/video-generations; fictora-drama #436). Filming episode {episode} on it would film "
-    "episodes 1..{episode} again and book them. Nothing was sent and nothing was charged. "
-    "Tell engineering, and film this episode once the deploy has #436."
-)
-
-
-def _schema_has(openapi: Any, schema_suffix: str, field: str) -> bool | None:
-    """Whether an OpenAPI schema named ``*schema_suffix`` lists ``field`` (``None`` when there is no such schema)."""
-
-    if not isinstance(openapi, dict):
-        return None
-    schemas = (openapi.get("components") or {}).get("schemas") or {}
-    found: bool | None = None
-    for name, schema in schemas.items():
-        if not str(name).endswith(schema_suffix) or not isinstance(schema, dict):
-            continue
-        props = schema.get("properties") or {}
-        if field in props:
-            return True
-        found = False
-    return found
-
-
-def server_films_one_episode(run: DramaApiRunSession) -> bool | None:
-    """Ask the deployed API's OpenAPI whether ``POST /v1/video-generations`` takes ``episode_ordinal``.
-
-    Spends nothing. ``None`` when the schema cannot be read (the request then goes
-    out and an older server's 422 is turned into :data:`OLD_SERVER_FILM`).
-
-    Parameters
-    ----------
-    run
-        Session.
-
-    Returns
-    -------
-    bool | None
-        ``True`` supported, ``False`` an older deploy, ``None`` unknown.
-    """
-
-    status, body = run.get_optional("/openapi.json")
-    if not 200 <= status < 300:
-        run.emit("openapi_unavailable", status=status)
-        return None
-    return _schema_has(body, "VideoGenerationCreateRequest", "episode_ordinal")
-
-
 def film_scope(
-    run: DramaApiRunSession,
     *,
     episode: int,
     reroll_take_index: int | None = None,
@@ -915,14 +845,8 @@ def film_scope(
     1..N must be approved, and none of them before N is filmed or booked again.
     ``reroll_take_index`` + ``seed_attempt`` film one take with a fresh seed.
 
-    An older deploy without ``episode_ordinal`` is refused here with
-    :data:`OLD_SERVER_FILM` before anything is sent, except episode 1, where
-    ``episode_count: 1`` already films episode 1 alone and the field is left out.
-
     Parameters
     ----------
-    run
-        Session (reads ``/openapi.json``; spends nothing).
     episode
         Episode being filmed.
     reroll_take_index
@@ -934,22 +858,9 @@ def film_scope(
     -------
     dict[str, Any]
         Extra request fields.
-
-    Raises
-    ------
-    SystemExit
-        On an older deploy, for episode 2 on.
     """
 
     extra: dict[str, Any] = {"episode_count": episode, "episode_ordinal": episode}
-    if server_films_one_episode(run) is False:
-        if episode != 1:
-            raise SystemExit(OLD_SERVER_FILM.format(episode=episode))
-        del extra["episode_ordinal"]
-        run.emit(
-            "episode_ordinal_unsupported",
-            note="episode 1 films alone with episode_count 1",
-        )
     if reroll_take_index is not None:
         extra["reroll_take_index"] = reroll_take_index
     if seed_attempt is not None:
@@ -1066,9 +977,9 @@ def _server_code(text: str) -> str | None:
 
 
 def post_video_generation(
-    run: DramaApiRunSession, body: dict[str, Any], *, idempotency_key: str, episode: int
+    run: DramaApiRunSession, body: dict[str, Any], *, idempotency_key: str
 ) -> dict[str, Any]:
-    """POST the take request and print the server's quote; an older server's refusal of ``episode_ordinal`` becomes :data:`OLD_SERVER_FILM`.
+    """POST the take request and print the server's quote.
 
     The film goes in this one call after the human's ``--confirm-spend``: the
     server quotes it when it admits it (fictora-drama ``kit_film_spend``), and the
@@ -1082,8 +993,6 @@ def post_video_generation(
         ``POST /v1/video-generations`` body.
     idempotency_key
         Key for the enrol.
-    episode
-        Episode being filmed (for the message).
 
     Returns
     -------
@@ -1101,10 +1010,6 @@ def post_video_generation(
             code = _server_code(text)
             raise SingleFrameStartRefused(
                 SINGLE_FRAME_START_REFUSED + (f" (server code: {code})" if code else "")
-            ) from None
-        if server_refused_episode_ordinal_field(text, request_body=body):
-            raise SystemExit(
-                f"{OLD_SERVER_FILM.format(episode=episode)} (server said: {text[:400]})"
             ) from None
         raise
     spend = read_kit_spend(run, str(job.get("job_id") or ""))
@@ -1214,7 +1119,7 @@ def video_request_body(
     Parameters
     ----------
     run
-        Session (reads ``/openapi.json`` once to refuse an older deploy; spends nothing).
+        Session (spends nothing).
     spine
         Spine JSON.
     prompt, preset_id, preset_version, caption_style, api_captions, video_lane, clip_duration_seconds
@@ -1244,7 +1149,6 @@ def video_request_body(
     """
 
     extra = film_scope(
-        run,
         episode=episode,
         reroll_take_index=reroll_take_index,
         seed_attempt=seed_attempt,
@@ -1347,7 +1251,7 @@ def enrol_video(
     )
     run.save("16_video_request.json", body)
     idem = video_enrol_key(run.prefix, episode, video_idempotency_suffix)
-    job = post_video_generation(run, body, idempotency_key=idem, episode=episode)
+    job = post_video_generation(run, body, idempotency_key=idem)
     run.save("16_video_enrol.json", job)
     job_id = str(job["job_id"])
     raw = wait_for_raw_scene_clips(
@@ -1376,7 +1280,6 @@ __all__ = [
     "enrol_cast",
     "enrol_video",
     "estimate_batch",
-    "OLD_SERVER_FILM",
     "REFERENCE_MODE_REMOVED_RESUME",
     "SINGLE_FRAME_START_NOTE",
     "SINGLE_FRAME_START_OFF_NOTE",
@@ -1389,7 +1292,6 @@ __all__ = [
     "post_video_generation",
     "single_frame_start_choice",
     "single_frame_start_flag",
-    "server_films_one_episode",
     "spoken_language_tag",
     "start_draft",
     "video_enrol_key",

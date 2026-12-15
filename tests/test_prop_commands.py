@@ -534,7 +534,6 @@ def test_fresh_is_its_own_job(desk: Path, api: FakeApi) -> None:
     assert api.posted(REDRAW) == [{"spine_version": "v5", "text": NOTE}], (
         "--fresh changes only the key: the server has no fresh field"
     )
-    assert ("GET", "/openapi.json") not in [(m, p) for m, p, *_ in api.calls]
     assert str(_enrol_keys(api)[0]).endswith(f"-prop-{SIGN_ID}-{_digest()}-fresh-a1")
 
 

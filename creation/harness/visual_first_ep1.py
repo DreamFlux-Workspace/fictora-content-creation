@@ -27,7 +27,7 @@ def reuse_generation_body(
     video_lane: str | None = None,
     extra: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Build a reuse-mode generation body compatible with current OpenAPI.
+    """Build a reuse-mode generation body compatible with the current API.
 
     Parameters
     ----------

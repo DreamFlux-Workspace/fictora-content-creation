@@ -23,7 +23,7 @@ from creation.harness import http_util
 from creation.harness.session import DramaApiRunSession
 from creation.recover import cancel_and_check
 from fake_api import FakeApi
-from test_redraw_board_note import _note_on_redraw_deploy, _record_digest, _regen_routes
+from test_redraw_board_note import _record_digest, _regen_routes
 
 REGEN = "/v1/spines/sp1/episodes/1/boards/1/regenerate"
 
@@ -51,7 +51,6 @@ def test_a_board_note_of_exactly_500_characters_goes_on_the_redraw(
 ) -> None:
     _record_digest(desk, api)
     _regen_routes(api)
-    _note_on_redraw_deploy(api)
     note = "y" * BOARD_NOTE_MAX
 
     ec.run_redraw_board(desk, episode=1, take_id="t1", note=note, out=io.StringIO())

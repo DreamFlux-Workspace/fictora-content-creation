@@ -21,7 +21,6 @@ from fake_api import FakeApi, spine_fixture
 from test_redraw_board_note import (
     NOTE,
     REGEN,
-    _note_on_redraw_deploy,
     _record_digest,
     _regen_routes,
 )
@@ -111,7 +110,6 @@ def test_a_redraw_that_re_authors_the_frames_goes_on_and_says_to_check_the_names
 ) -> None:
     _record_digest(desk, api)
     _regen_routes(api)
-    _note_on_redraw_deploy(api)
     _name_ren_on_hanas_frame(api.spine_doc)
     out = io.StringIO()
 

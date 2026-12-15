@@ -30,7 +30,7 @@ from creation.production_state import (
     load_production,
     save_production,
 )
-from fake_api import FakeApi, openapi_doc, png_bytes, spine_fixture
+from fake_api import FakeApi, png_bytes, spine_fixture
 
 VIDEO = "/v1/video-generations"
 ESTIMATE = "/v1/spines/sp1/batches/estimate"
@@ -677,44 +677,7 @@ def test_a_desk_saved_on_wan_films_a_moved_story_with_no_lane_so_the_server_pick
     assert load_production(desk30).video_lane == "happywan"
 
 
-# --- An older deploy --------------------------------------------------------------------------------
-
-
-def test_an_older_deploy_is_refused_before_anything_is_sent(
-    desk30: Path, api30: FakeApi
-) -> None:
-    _filmed_once(desk30)
-    api30.routes[("GET", "/openapi.json")] = openapi_doc(episode_ordinal=False)
-    api30.routes[("POST", ESTIMATE)] = {"cost_estimate": {"total_usd": "1.20"}}
-    run_film(desk30, episode=2, take_id="t2", cause=CAUSE)
-    _take_two_of_episode_two(api30)
-
-    with pytest.raises(SystemExit) as caught:
-        run_film(desk30, episode=2, take_id="t2", cause=CAUSE, confirm_spend=True)
-
-    assert "does not film one episode alone yet" in str(caught.value.code)
-    assert "episodes 1..2 again" in str(caught.value.code)
-    assert api30.posted(VIDEO) == []
-
-
-def test_an_unreadable_schema_and_an_older_servers_422_say_the_same_thing(
-    desk30: Path, api30: FakeApi
-) -> None:
-    _filmed_once(desk30)
-    api30.routes[("GET", "/openapi.json")] = SystemExit("HTTP 404")
-    api30.routes[("POST", ESTIMATE)] = {"cost_estimate": {"total_usd": "1.20"}}
-    run_film(desk30, episode=2, take_id="t2", cause=CAUSE)
-    api30.routes[("POST", VIDEO)] = SystemExit(
-        "HTTP 422: validation_error: body.episode_ordinal: Extra inputs are not permitted"
-    )
-
-    with pytest.raises(SystemExit) as caught:
-        run_film(desk30, episode=2, take_id="t2", cause=CAUSE, confirm_spend=True)
-
-    assert "does not film one episode alone yet" in str(caught.value.code)
-    assert (
-        len(api30.posted(VIDEO)) == 1
-    )  # sent once, refused at admission, nothing filmed
+# --- The narrowest film --------------------------------------------------------------------------------
 
 
 def test_boards_not_approved_is_not_mistaken_for_an_old_deploy(
@@ -738,19 +701,26 @@ def test_boards_not_approved_is_not_mistaken_for_an_old_deploy(
     assert "does not film one episode alone yet" not in text
 
 
-def test_episode_one_on_an_older_deploy_films_alone_without_the_field(
+def test_every_episode_films_with_its_own_episode_ordinal(
     desk30: Path, api30: FakeApi
 ) -> None:
-    api30.routes[("GET", "/openapi.json")] = openapi_doc(episode_ordinal=False)
     spine = api30.spine_doc
 
-    extra = stages.film_scope(api30, episode=1)
-    body = stages.video_request_body(
-        api30, spine=spine, prompt="p", preset_id="x", preset_version="1", episode=1
-    )
-
-    assert extra == {"episode_count": 1}
-    assert body["episode_count"] == 1 and "episode_ordinal" not in body
+    for episode in (1, 2):
+        assert stages.film_scope(episode=episode) == {
+            "episode_count": episode,
+            "episode_ordinal": episode,
+        }
+        body = stages.video_request_body(
+            api30,
+            spine=spine,
+            prompt="p",
+            preset_id="x",
+            preset_version="1",
+            episode=episode,
+        )
+        assert body["episode_count"] == episode
+        assert body["episode_ordinal"] == episode
 
 
 def test_clips_of_another_episode_are_not_booked_and_are_said_out_loud(

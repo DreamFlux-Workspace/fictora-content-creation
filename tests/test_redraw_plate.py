@@ -188,17 +188,6 @@ def test_a_second_stale_answer_stops(desk: Path, api: FakeApi) -> None:
 # --- redraw-plate --fresh (fictora-drama #652) -----------------------------------------------------
 
 
-def _fresh_doc(*, fresh: bool) -> dict[str, Any]:
-    from fake_api import openapi_doc
-
-    doc = openapi_doc()
-    props: dict[str, Any] = {"spine_version": {}, "prompt": {}}
-    if fresh:
-        props["fresh"] = {"type": "boolean", "default": False}
-    doc["components"]["schemas"]["DramaCastRegenerationRequest"] = {"properties": props}
-    return doc
-
-
 def _plates(desk: Path) -> None:
     plates = desk / "ep01" / "plates"
     plates.mkdir(parents=True, exist_ok=True)
@@ -209,7 +198,6 @@ def test_fresh_sends_fresh_true_under_its_own_key(desk: Path, api: FakeApi) -> N
     set_phase(desk, "wait_plates")
     _serve_redraw(api)
     _plates(desk)
-    api.routes[("GET", "/openapi.json")] = _fresh_doc(fresh=True)
 
     assert produce_main(["redraw-plate", "--desk", str(desk), "--cast", "Ren",
                          "--note", "nineteen, tall and lanky", "--fresh"]) == 0  # fmt: skip
@@ -236,33 +224,11 @@ def test_without_fresh_the_body_has_no_fresh_field(desk: Path, api: FakeApi) -> 
     assert body is not None and "fresh" not in body
 
 
-def test_fresh_on_a_server_whose_schema_has_no_fresh_sends_nothing(
-    desk: Path, api: FakeApi
-) -> None:
-    set_phase(desk, "wait_plates")
-    _serve_redraw(api)
-    api.routes[("GET", "/openapi.json")] = _fresh_doc(fresh=False)
-
-    with pytest.raises(ec.CommandStopped) as stopped:
-        ec.run_redraw_plate_with_note(
-            desk, cast="Ren", note="older", out=io.StringIO(), fresh=True
-        )
-
-    text = str(stopped.value)
-    assert (
-        "can't redraw a plate from scratch yet" in text
-        and "Nothing was drawn or charged" in text
-    )
-    assert api.posted(REGENERATE) == [] and api.posted(NOTES) == [], "nothing sent"
-    assert load_series(desk).spend_log == []
-
-
 def test_fresh_refused_by_an_older_deploy_says_so_plainly(
     desk: Path, api: FakeApi
 ) -> None:
     set_phase(desk, "wait_plates")
     _serve_redraw(api)
-    api.routes[("GET", "/openapi.json")] = SystemExit("HTTP 404")
     api.routes[("POST", REGENERATE)] = SystemExit(
         "HTTP 422 POST /v1/spines/sp1/cast/cast_ren/regenerate: body.fresh: extra inputs are not permitted"
     )
