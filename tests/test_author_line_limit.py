@@ -83,10 +83,14 @@ def test_a_line_is_sent_when_the_capabilities_cannot_be_read(
 
     ec.run_author(desk, episode=2, direction={"line": line}, out=io.StringIO())
 
+    reads = [c for c in api.calls if c[:2] == ("GET", "/v1/capabilities")]
+    assert len(reads) == 1
     assert api.posted(AUTHOR[1])[0]["direction"] == {"line": line}
 
 
-def test_an_edit_limit_of_the_wrong_type_is_ignored(desk: Path, api: FakeApi) -> None:
+def test_an_edit_limit_of_the_wrong_type_sends_the_line_unchecked(
+    desk: Path, api: FakeApi
+) -> None:
     _ready(api)
     api.routes[("GET", "/v1/capabilities")] = capabilities_doc(direction_line_max="800")
     line = "z" * 420

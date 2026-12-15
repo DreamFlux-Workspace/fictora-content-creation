@@ -1161,7 +1161,7 @@ def check_direction_length(
         The line is longer than the deploy's limit; nothing was sent.
     """
 
-    limit = (edit_limits(run) or {}).get("direction_line_max")
+    limit = edit_limits(run).get("direction_line_max")
     count = len(line)
     if limit is not None and count > limit:
         raise CommandStopped(
@@ -1810,11 +1810,11 @@ def _apply(
     value: Any,
     *,
     label: str,
-    absent_ok: frozenset[str] = frozenset(),
+    allow_absent: bool,
 ) -> None:
     """Set a dotted ``key`` inside ``target``; a numeric part indexes a list (``subject_blocking.0.pose``).
 
-    ``absent_ok``: top-level ``visual_brief`` fields that may be set although the saved frame lacks them.
+    ``allow_absent``: a top-level ``visual_brief`` field the saved frame lacks may be set.
     """
 
     head, _, rest = key.partition(".")
@@ -1830,7 +1830,7 @@ def _apply(
             )
         where = f"{label}.{index}"
         if rest:
-            _apply(target[index], rest, value, label=where)
+            _apply(target[index], rest, value, label=where, allow_absent=False)
         else:
             target[index] = value
         return
@@ -1839,7 +1839,7 @@ def _apply(
             f"{label} is not an object or a list, so {key!r} cannot be set"
         )
     if head not in target:
-        if not rest and label.endswith("visual_brief") and head in absent_ok:
+        if not rest and allow_absent:
             target[head] = value
             return
         raise CommandStopped(
@@ -1851,7 +1851,7 @@ def _apply(
             raise CommandStopped(
                 f"{label}.{head} is not an object or a list, so {key!r} cannot be set"
             )
-        _apply(inner, rest, value, label=f"{label}.{head}")
+        _apply(inner, rest, value, label=f"{label}.{head}", allow_absent=False)
         return
     target[head] = value
 
@@ -2115,7 +2115,7 @@ def build_patch(
     clear_shot_plan: bool = False,
     set_reaction_kind: bool = False,
     reaction_kind: str | None = None,
-    brief_fields: Callable[[], frozenset[str] | None] | None = None,
+    brief_fields: Callable[[], frozenset[str]] | None = None,
 ) -> tuple[dict[str, Any], list[str]]:
     """Build the spine patch for one beat, frame or line, merged onto what the spine has now.
 
@@ -2275,7 +2275,7 @@ def build_patch(
             intent if intent is not None else str(found.get("motion_intent") or "")
         )
         for key, value in assignments:
-            _apply(direction, key, value, label="motion_direction")
+            _apply(direction, key, value, label="motion_direction", allow_absent=False)
         before = {
             "motion_intent": found.get("motion_intent"),
             "motion_direction": found.get("motion_direction") or {},
@@ -2370,16 +2370,14 @@ def _blocking_ids(brief: Mapping[str, Any]) -> list[str]:
 def _frame_settable(
     stored: Mapping[str, Any],
     assignments: Sequence[tuple[str, Any]],
-    brief_fields: Callable[[], frozenset[str] | None] | None,
-) -> frozenset[str] | None:
-    """The absent brief fields this edit may set; refuses every unknown key at once, before anything is sent.
+    brief_fields: Callable[[], frozenset[str]] | None,
+) -> None:
+    """Refuse every absent key the deploy does not list, all at once, before anything is sent.
 
     A key the saved frame lacks is a brief field only when the deploy lists it
     (``brief_fields``, read from its ``edit_limits.frame_brief_fields`` only when a key is
-    absent). When the deploy lists none, ``None`` comes back: every absent key goes through
-    and the server refuses an unknown one. L-20261006-36: ``expression_cause``, which names
-    the cause of a row's change of mood, was refused and took every other field of the
-    command with it.
+    absent). When the deploy lists none, every absent key goes through and the server
+    refuses an unknown one.
     """
 
     absent = [
@@ -2387,9 +2385,9 @@ def _frame_settable(
         for key, _ in assignments
         if key != "cast_refs" and key.partition(".")[0] not in stored
     ]
-    listed = brief_fields() if absent and brief_fields is not None else None
+    listed = brief_fields() if absent and brief_fields is not None else frozenset()
     if not listed:
-        return None
+        return
     unknown = sorted({head for head in absent if head not in listed})
     if unknown:
         raise CommandStopped(
@@ -2402,7 +2400,6 @@ def _frame_settable(
             )
             + ". Nothing was sent: fix the key(s) and send the whole command again."
         )
-    return listed
 
 
 def _frame_patch(
@@ -2410,7 +2407,7 @@ def _frame_patch(
     found: Mapping[str, Any],
     assignments: Sequence[tuple[str, Any]],
     *,
-    brief_fields: Callable[[], frozenset[str] | None] | None = None,
+    brief_fields: Callable[[], frozenset[str]] | None = None,
 ) -> tuple[dict[str, Any], list[str]]:
     """A frame's patch: the WHOLE current ``visual_brief`` with only the set fields changed, and its cast.
 
@@ -2432,9 +2429,7 @@ def _frame_patch(
 
     frame_id = found["frame_id"]
     stored = found.get("visual_brief") or {}
-    settable = _frame_settable(stored, assignments, brief_fields)
-    if settable is None:
-        settable = frozenset(key.partition(".")[0] for key, _ in assignments)
+    _frame_settable(stored, assignments, brief_fields)
     brief = copy.deepcopy(stored)
     wanted_refs: list[str] | None = None
     for key, value in assignments:
@@ -2449,7 +2444,7 @@ def _frame_patch(
         elif isinstance(value, Mapping) and isinstance(brief.get(key), dict):
             brief[key] = {**brief[key], **value}
         else:
-            _apply(brief, key, value, label="visual_brief", absent_ok=settable)
+            _apply(brief, key, value, label="visual_brief", allow_absent=True)
     old_refs = [
         str(ref) for ref in found.get("cast_refs") or [] if ref
     ] or _blocking_ids(stored)
@@ -3879,7 +3874,7 @@ def _guard_strand(
 def _check_delivery(
     desk: Path, assignments: Sequence[tuple[str, Any]], *, beat: str | None
 ) -> None:
-    """Stop a ``--set delivery=…`` the server would refuse, before anything is sent (L-20260923-3).
+    """Stop a ``--set delivery=…`` the server would refuse, before anything is sent .
 
     The values come from the deploy's ``edit_limits`` (one free read, only when a delivery is set).
     When the deploy lists none, the value is sent and the server's own refusal answers.
@@ -3901,7 +3896,7 @@ def _check_delivery(
         limits = edit_limits(check)
     finally:
         check.client.close()
-    values = (limits or {}).get("line_deliveries")
+    values = limits.get("line_deliveries")
     if not values:
         return
     for value in wanted:
@@ -3990,9 +3985,9 @@ def run_edit(
         finally:
             check.client.close()
 
-    read_fields: list[frozenset[str] | None] = []
+    read_fields: list[frozenset[str]] = []
 
-    def frame_brief_fields() -> frozenset[str] | None:
+    def frame_brief_fields() -> frozenset[str]:
         """The frame brief's fields from the deploy's ``edit_limits`` (read once, free)."""
 
         if not read_fields:
@@ -4001,8 +3996,7 @@ def run_edit(
                 limits = edit_limits(check)
             finally:
                 check.client.close()
-            names = (limits or {}).get("frame_brief_fields")
-            read_fields.append(frozenset(names) if names else None)
+            read_fields.append(frozenset(limits.get("frame_brief_fields", ())))
         return read_fields[0]
 
     def build(spine: Mapping[str, Any]) -> tuple[dict[str, Any], list[str], str]:

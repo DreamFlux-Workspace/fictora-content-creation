@@ -60,12 +60,6 @@ FRAME_CAST_FIXES: dict[str, str] = {
         "a voice-only character is never drawn: leave them out of cast_refs and subject_blocking"
     ),
 }
-#: The spine rule an older server (before fictora-drama #498) breaks when a frame's cast changes one way.
-OLD_CAST_RULE = "subject blocking must match cast_refs"
-OLDER_CAST_FIX = (
-    "this deploy is older than fictora-drama #498: change who is in the shot through subject_blocking "
-    "(the kit sends cast_refs to match); cast_refs alone cannot remove someone there"
-)
 
 
 def changed_fields(changed: Sequence[str]) -> list[str]:
@@ -141,9 +135,8 @@ def explain_invalid_patch(
     Returns
     -------
     str | None
-        The explanation to print under the refusal: the server's own rows when it named them
-        (fictora-drama #498), a fix for a named frame-cast refusal, else the fields sent and the
-        ones the edit changed. ``None`` when it is not a beat or frame refusal the kit explains.
+        The explanation to print under the refusal: the server's own rows when it named them,
+        a fix for a named frame-cast refusal, else the fields sent and the ones the edit changed. ``None`` when it is not a beat or frame refusal the kit explains.
     """
 
     if patch.get("frames"):
@@ -169,10 +162,7 @@ def explain_invalid_patch(
     )
     named = server_named_rules(message)
     if named is not None:
-        # fictora-drama #498 on: the server names the field and the rule; say it, never guess.
         lines = ["  the server named what is wrong:", *(f"    {row}" for row in named)]
-        if any(OLD_CAST_RULE in row for row in named) or OLD_CAST_RULE in message:
-            lines.append(f"  fix: {OLDER_CAST_FIX}")
         return "\n".join([*lines, "  what the request carried:", carried])
     return "\n".join(
         [

@@ -13,8 +13,8 @@ CAPABILITIES_PATH = "/v1/capabilities"
 CAPABILITIES_SCHEMA = "fictora.drama-capabilities.v1"
 
 
-def edit_limits(run: Any) -> dict[str, Any] | None:
-    """The ``edit_limits`` block of ``GET /v1/capabilities``, each entry checked, or ``None``.
+def edit_limits(run: Any) -> dict[str, Any]:
+    """The ``edit_limits`` block of ``GET /v1/capabilities``, each entry checked; empty when nothing valid.
 
     Parameters
     ----------
@@ -23,24 +23,24 @@ def edit_limits(run: Any) -> dict[str, Any] | None:
 
     Returns
     -------
-    dict[str, Any] | None
+    dict[str, Any]
         ``direction_line_max`` (positive int), ``line_deliveries`` and
         ``frame_brief_fields`` (non-empty lists of text), each present only when the
-        deploy sent it in that shape. ``None`` when the route does not answer, or
-        sends no ``edit_limits`` (an older deploy), or cannot be reached: the caller's own defaults hold.
+        deploy sent it in that shape. ``{}`` when the route does not answer, sends no
+        ``edit_limits``, or cannot be reached.
     """
 
     try:
         status, body = run.get_optional(CAPABILITIES_PATH)
     except httpx.TransportError:
-        return None
+        return {}
     block = (
         body.get("edit_limits")
         if 200 <= status < 300 and isinstance(body, Mapping)
         else None
     )
     if not isinstance(block, Mapping):
-        return None
+        return {}
     limits: dict[str, Any] = {}
     line_max = block.get("direction_line_max")
     if isinstance(line_max, int) and not isinstance(line_max, bool) and line_max > 0:
@@ -53,7 +53,7 @@ def edit_limits(run: Any) -> dict[str, Any] | None:
             and all(isinstance(name, str) and name for name in names)
         ):
             limits[key] = list(names)
-    return limits or None
+    return limits
 
 
 __all__ = ["CAPABILITIES_PATH", "CAPABILITIES_SCHEMA", "edit_limits"]

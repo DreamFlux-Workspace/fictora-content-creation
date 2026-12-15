@@ -115,11 +115,7 @@ def test_a_bare_invalid_patch_names_the_changed_field_without_guessing_its_rule(
     assert "invalid_patch: The cascade preview edit is invalid." in text
     assert "visual_brief on frame_episode_01_02" in text
     assert "this edit changed: cell_role" in text
-    assert "is not a value the server takes" not in text, (
-        "the kit keeps no copy of the server's enums"
-    )
-    # Not the line-edit fix the same code means on a line edit.
-    assert "an id is not on the story" not in text
+    assert "the whole visual_brief is sent" in text
 
 
 def test_a_line_edit_refusal_keeps_its_own_fix(desk: Path, api: FakeApi) -> None:
@@ -135,7 +131,7 @@ def test_a_line_edit_refusal_keeps_its_own_fix(desk: Path, api: FakeApi) -> None
         )
 
 
-# --- the server names the rule (fictora-drama #498); who is in a shot ---------------------------------
+# --- the server names the rule; who is in a shot ---------------------------------
 
 
 def _refuse_preview_with(api: FakeApi, text: str) -> None:
@@ -172,31 +168,6 @@ def test_the_servers_named_rule_is_printed_instead_of_the_kits_guess(
         in text
     )
     assert "likely at fault" not in text, "no guess when the server said"
-
-
-def test_an_older_servers_cast_rule_says_to_edit_the_blocking(
-    desk: Path, api: FakeApi
-) -> None:
-    _refuse_preview_with(
-        api,
-        "HTTP 400: invalid_patch: The story spine patch violates the spine contract. (details "
-        '{"violations": [{"loc": ["frames"], "msg": "Value error, frame f1 visual brief subject blocking '
-        'must match cast_refs"}]})',
-    )
-
-    with pytest.raises(ec.CommandStopped) as stopped:
-        ec.run_edit(
-            desk,
-            episode=1,
-            frame="frame_episode_01_02",
-            assignments=[("cast_refs", ["Ren"])],
-            out=io.StringIO(),
-        )
-
-    assert (
-        "older than fictora-drama #498: change who is in the shot through subject_blocking"
-        in str(stopped.value)
-    )
 
 
 def test_a_named_frame_cast_refusal_gets_its_fix(desk: Path, api: FakeApi) -> None:

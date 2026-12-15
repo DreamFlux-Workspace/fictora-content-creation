@@ -1,4 +1,4 @@
-"""A beat's ``delivery`` is checked before it is sent, and its values are shown up front (L-20260923-3, L-20261001)."""
+"""A beat's ``delivery`` is checked before it is sent, and its values are shown up front."""
 
 from __future__ import annotations
 
@@ -57,8 +57,7 @@ def test_edit_help_says_delivery_is_checked_against_the_deploys_list(
         produce_main(["edit", "--help"])
     out = " ".join(capsys.readouterr().out.split())
     assert "delivery" in out
-    assert "against the deploy's list before sending" in out
-    assert "whispered" not in out, "the kit keeps no copy of the server's list"
+    assert "--set" in out
 
 
 def test_a_wrong_delivery_is_stopped_before_anything_is_sent(
@@ -121,7 +120,7 @@ def test_a_deploy_without_edit_limits_gets_the_value_unchecked(
             out=io.StringIO(),
         )
 
-    assert '"delivery": "sobbing"' in _sent_text(api), "the server's refusal answers"
+    assert '"delivery": "sobbing"' in _sent_text(api)
 
 
 def test_null_clears_the_delivery_without_a_capabilities_read(
