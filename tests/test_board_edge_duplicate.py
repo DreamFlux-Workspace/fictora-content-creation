@@ -100,8 +100,8 @@ def test_only_the_boards_just_drawn_and_nothing_from_an_older_server() -> None:
 def test_the_board_gate_prints_it_after_the_shot_list(desk: Path, api: FakeApi) -> None:
     _add_episode_two(desk, api)
     set_phase(desk, "ready_boards_enrol", drawing_estimates=SHOWN_PRICES)
-    api.routes[("POST", "/v1/spines/sp1/boards/enrol")] = {"job_id": "job_boards"}
-    api.jobs["job_boards"] = {"status": "completed"}
+    api.routes[("POST", "/v1/spines/sp1/boards/enrol")] = {"job_id": "job_boards_1"}
+    api.jobs["job_boards_1"] = {"status": "completed"}
     api.routes[("GET", "/v1/spines/sp1/episodes/2/boards/exposure")] = {
         "boards": [
             {"set_index": 1, "mean_percent": 30.0, "edge_duplicate_risks": [RISK]}

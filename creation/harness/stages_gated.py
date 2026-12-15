@@ -695,6 +695,21 @@ def approve_script(
     return run.spine(spine_id)
 
 
+_BOARDS_JOB_PREFIX = "job_boards_"
+
+
+def _require_boards_run(job: dict[str, Any], *, episode: int) -> None:
+    job_id = str(job.get("job_id", ""))
+    episodes_covered = job.get("episode_count")
+    too_few = isinstance(episodes_covered, int) and episodes_covered < episode
+    if job_id.startswith(_BOARDS_JOB_PREFIX) and not too_few:
+        return
+    raise SystemExit(
+        f"Another run is open on this story (job {job_id}), not episode {episode}'s boards; "
+        f"draw episode {episode}'s boards after it finishes."
+    )
+
+
 def enrol_boards(
     run: DramaApiRunSession,
     *,
@@ -749,6 +764,7 @@ def enrol_boards(
                 on_resume("boards_already_generated")
             return ready
         run.save(f"08_{tag}_boards_enrol{suffix}.json", job)
+        _require_boards_run(job, episode=episode)
         terminal = run.poll_job(
             job["job_id"],
             label="boards",

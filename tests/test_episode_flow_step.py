@@ -113,7 +113,7 @@ def test_a_young_creature_is_left_to_the_server_at_the_plates(
 def test_a_hand_over_the_hook_stops_before_the_boards(desk: Path, api: FakeApi) -> None:
     api.spine_doc["beats"][0]["reaction_kind"] = "dramatic_gasp"
     set_phase(desk, "ready_boards_enrol")
-    api.routes[("POST", "/v1/spines/sp1/boards/enrol")] = {"job_id": "job_boards"}
+    api.routes[("POST", "/v1/spines/sp1/boards/enrol")] = {"job_id": "job_boards_1"}
 
     with pytest.raises(RuntimeError, match="hand over the mouth"):
         orchestrate.run_step(desk)
@@ -175,8 +175,8 @@ def test_episode_two_boards_reach_episode_two_and_print_the_shot_list(
 ) -> None:
     _add_episode_two(desk, api)
     set_phase(desk, "ready_boards_enrol", drawing_estimates=SHOWN_PRICES)
-    api.routes[("POST", "/v1/spines/sp1/boards/enrol")] = {"job_id": "job_boards"}
-    api.jobs["job_boards"] = {"status": "completed"}
+    api.routes[("POST", "/v1/spines/sp1/boards/enrol")] = {"job_id": "job_boards_1"}
+    api.jobs["job_boards_1"] = {"status": "completed"}
     api.routes[("GET", "/v1/spines/sp1/episodes/2/boards/exposure")] = {
         "boards": [{"set_index": 1, "mean_percent": 14.2}]
     }
@@ -235,8 +235,8 @@ def test_boards_quote_r2v_with_its_references_once_the_server_has_named_r2v(
         video_resolution="768P",
         drawing_estimates=SHOWN_PRICES,
     )
-    api.routes[("POST", "/v1/spines/sp1/boards/enrol")] = {"job_id": "job_boards"}
-    api.jobs["job_boards"] = {"status": "completed"}
+    api.routes[("POST", "/v1/spines/sp1/boards/enrol")] = {"job_id": "job_boards_1"}
+    api.jobs["job_boards_1"] = {"status": "completed"}
     api.routes[("GET", "/v1/spines/sp1/episodes/2/boards/exposure")] = {"boards": []}
 
     result = orchestrate.run_step(desk, confirm_spend=True)

@@ -50,8 +50,8 @@ def test_boards_print_the_check_after_the_shot_list_and_still_wait_for_the_yes(
 ) -> None:
     api.spine_doc["media_assets"][0]["picture_checks"] = [BACK_OF_HEAD]
     set_phase(desk, "ready_boards_enrol", drawing_estimates=SHOWN_PRICES)
-    api.routes[("POST", "/v1/spines/sp1/boards/enrol")] = {"job_id": "job_boards"}
-    api.jobs["job_boards"] = {"status": "completed"}
+    api.routes[("POST", "/v1/spines/sp1/boards/enrol")] = {"job_id": "job_boards_1"}
+    api.jobs["job_boards_1"] = {"status": "completed"}
     api.routes[("GET", "/v1/spines/sp1/episodes/1/boards/exposure")] = {
         "boards": [{"set_index": 1, "mean_percent": 14.2}]
     }
@@ -70,8 +70,8 @@ def test_boards_print_the_check_after_the_shot_list_and_still_wait_for_the_yes(
 
 def test_an_older_server_prints_no_picture_check(desk: Path, api: FakeApi) -> None:
     set_phase(desk, "ready_boards_enrol", drawing_estimates=SHOWN_PRICES)
-    api.routes[("POST", "/v1/spines/sp1/boards/enrol")] = {"job_id": "job_boards"}
-    api.jobs["job_boards"] = {"status": "completed"}
+    api.routes[("POST", "/v1/spines/sp1/boards/enrol")] = {"job_id": "job_boards_1"}
+    api.jobs["job_boards_1"] = {"status": "completed"}
     api.routes[("GET", "/v1/spines/sp1/episodes/1/boards/exposure")] = {
         "boards": [{"set_index": 1, "mean_percent": 14.2}]
     }
