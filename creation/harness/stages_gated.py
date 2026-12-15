@@ -695,6 +695,22 @@ def approve_script(
     return run.spine(spine_id)
 
 
+_BOARDS_JOB_PREFIX = "job_boards_"
+
+
+def _require_boards_run(job: dict[str, Any], *, episode: int) -> None:
+    job_id = str(job.get("job_id", ""))
+    episodes_covered = job.get("episode_count")
+    is_boards_run = job_id.startswith(_BOARDS_JOB_PREFIX)
+    count_unknown = not isinstance(episodes_covered, int)
+    if is_boards_run and (count_unknown or episodes_covered >= episode):
+        return
+    raise SystemExit(
+        f"A film is running on this story (job {job_id}); "
+        f"draw episode {episode}'s boards after it."
+    )
+
+
 def enrol_boards(
     run: DramaApiRunSession,
     *,
@@ -749,6 +765,7 @@ def enrol_boards(
                 on_resume("boards_already_generated")
             return ready
         run.save(f"08_{tag}_boards_enrol{suffix}.json", job)
+        _require_boards_run(job, episode=episode)
         terminal = run.poll_job(
             job["job_id"],
             label="boards",

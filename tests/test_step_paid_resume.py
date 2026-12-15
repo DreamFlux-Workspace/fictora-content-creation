@@ -44,7 +44,7 @@ def _cast_draws(api: FakeApi) -> None:
 
 
 def _boards_draw(api: FakeApi) -> None:
-    api.jobs["job_boards"] = {"status": "completed"}
+    api.jobs["job_boards_1"] = {"status": "completed"}
     api.routes[("GET", "/v1/spines/sp1/episodes/1/boards/exposure")] = {"boards": []}
 
 
@@ -96,7 +96,7 @@ def test_confirming_plates_before_any_price_sends_nothing(
 
 
 def test_boards_are_priced_one_a_take(desk: Path, api: FakeApi) -> None:
-    api.routes[("POST", BOARDS)] = {"job_id": "job_boards"}
+    api.routes[("POST", BOARDS)] = {"job_id": "job_boards_1"}
     _boards_draw(api)
     set_phase(desk, "ready_boards_enrol")
 
@@ -123,7 +123,9 @@ def test_a_legacy_desk_still_draws_plates_on_a_bare_step(
 
 
 def _lost_reply_then_job(api: FakeApi) -> None:
-    answers = iter([httpx.ConnectError("the reply was lost"), {"job_id": "job_boards"}])
+    answers = iter(
+        [httpx.ConnectError("the reply was lost"), {"job_id": "job_boards_1"}]
+    )
 
     def post(*_: Any) -> dict[str, Any]:
         answer = next(answers)
@@ -179,7 +181,7 @@ def test_a_legacy_desk_resends_the_same_boards_key_too(
 
 
 def _dropped_while_waiting(api: FakeApi, monkeypatch: pytest.MonkeyPatch) -> None:
-    api.routes[("POST", BOARDS)] = {"job_id": "job_boards"}
+    api.routes[("POST", BOARDS)] = {"job_id": "job_boards_1"}
 
     def poll_job(*_: Any, **__: Any) -> dict[str, Any]:
         raise ConnectionDropped("The connection dropped while waiting on the boards.")
