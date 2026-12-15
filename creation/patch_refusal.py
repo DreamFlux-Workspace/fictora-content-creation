@@ -1,21 +1,12 @@
 """Explain the server's ``invalid_patch`` refusal of a beat or frame edit.
 
-From fictora-drama #498 the server names the field and the rule itself
-(``details.validation_errors`` ``{loc, msg, type}`` and a message naming the
-fields) and names the frame-cast rules (``frame_cast_mismatch``,
-``frame_cast_needs_staging``, ``off_screen_cast_on_frame``,
-``voice_only_cast_on_screen``, ``details.unknown_frame_cast_ids``); the kit
-prints those as they are. What follows is the fallback for an older deploy.
-
-``PATCH /v1/spines/{id}`` and ``POST …/cascade/preview`` answer a request the
-contract refuses with a fixed message and no details ("The story spine patch
-is invalid.", "The cascade preview edit is invalid."): the server keeps the
-historical 400 copy for those routes and drops pydantic's field errors. The
-kit knows what it sent, so it says which fields the edit changed, checks
-``cell_role`` and ``delivery`` against the values they take (an enum field set to
-a value outside them is named with the values it takes), and names the fields
-that are known to be strict (``cell_role``, ``reaction_kind``,
-``reaction_cast_id``, the lists that need one item).
+The server names the field and the rule itself (``details.validation_errors``
+``{loc, msg, type}`` and a message naming the fields) and names the frame-cast
+rules (``frame_cast_mismatch``, ``frame_cast_needs_staging``,
+``off_screen_cast_on_frame``, ``voice_only_cast_on_screen``,
+``details.unknown_frame_cast_ids``); the kit prints those as they are. When a
+refusal carries no field detail, the kit says what the request carried and which
+fields the edit changed.
 """
 
 from __future__ import annotations
@@ -28,26 +19,8 @@ from typing import Any
 
 #: The refusal code both routes answer for a request the contract refuses.
 INVALID_PATCH = "invalid_patch"
-#: Values a frame's ``cell_role`` takes (fictora-drama ``DramaFrameCellRole``).
-CELL_ROLES = ("anchor", "reaction", "action", "insert", "cover")
-
-#: How a speaker plays a beat's line (``DramaMotionDirection.delivery``) when the deploy does not list
-#: its own (fictora-drama ``DramaLineDelivery``). ``null`` is a plain delivery.
-LINE_DELIVERIES = (
-    "laughing",
-    "excited",
-    "whispered",
-    "shouted",
-    "through_tears",
-    "deadpan",
-    "trailing_off",
-    "breathless",
-    "cold",
-)
-
 #: Fields the server holds to a rule the edit can break, and the rule in the operator's words.
 STRICT_FIELDS: dict[str, str] = {
-    "cell_role": "one of " + ", ".join(CELL_ROLES),
     "reaction_kind": (
         "a kind from the deploy's expression library (`GET /v1/capabilities`), spelled as the kind, "
         "not the label; on a beat, use `--expression` instead of --set"
@@ -64,9 +37,6 @@ STRICT_FIELDS: dict[str, str] = {
     "chain": "a list of one to six steps, none blank",
     "camera_move": "a camera move token the deploy lists",
     "camera": "an object {move, intensity, end_framing} on a beat's motion direction",
-    "delivery": "one of "
-    + ", ".join(LINE_DELIVERIES)
-    + ", or null for a plain delivery (a beat field)",
     "duration_seconds": "fixed by the server; it cannot be changed",
     "single_take": "fixed by the server; it cannot be changed",
 }
@@ -124,26 +94,7 @@ def changed_fields(changed: Sequence[str]) -> list[str]:
     return found
 
 
-def delivery_values(deliveries: Sequence[str] | None) -> tuple[list[str], str]:
-    """The ``delivery`` values a beat takes: the deploy's own list when it sent one, else the kit's.
-
-    Parameters
-    ----------
-    deliveries
-        ``edit_limits.line_deliveries`` from the deploy's capabilities (``None`` when it sent none).
-
-    Returns
-    -------
-    tuple[list[str], str]
-        The values, and where they came from (said in the refusal).
-    """
-
-    if deliveries:
-        return list(deliveries), "this deploy's capabilities"
-    return list(LINE_DELIVERIES), "the kit's list"
-
-
-def delivery_refusal(value: Any, values: Sequence[str], source: str) -> str | None:
+def delivery_refusal(value: Any, values: Sequence[str]) -> str | None:
     """Say why a ``delivery`` value would be refused, or ``None`` when the server takes it.
 
     Parameters
@@ -151,9 +102,7 @@ def delivery_refusal(value: Any, values: Sequence[str], source: str) -> str | No
     value
         What ``--set delivery=…`` asked for (``None`` clears it and is always taken).
     values
-        :func:`delivery_values`.
-    source
-        Where ``values`` came from.
+        ``edit_limits.line_deliveries`` from the deploy's capabilities.
 
     Returns
     -------
@@ -169,19 +118,8 @@ def delivery_refusal(value: Any, values: Sequence[str], source: str) -> str | No
     hint = f" (did you mean {near[0]!r}?)" if near else ""
     return (
         f"delivery {value!r} is not one the server takes{hint}. It takes: {', '.join(values)}; "
-        f"or null for a plain delivery (from {source}). Nothing was sent."
+        "or null for a plain delivery (from this deploy's capabilities). Nothing was sent."
     )
-
-
-def _value_at(target: Any, path: str) -> Any:
-    for part in path.split("."):
-        if isinstance(target, list) and part.isdigit() and int(part) < len(target):
-            target = target[int(part)]
-        elif isinstance(target, Mapping):
-            target = target.get(part)
-        else:
-            return None
-    return target
 
 
 def explain_invalid_patch(
@@ -204,9 +142,8 @@ def explain_invalid_patch(
     -------
     str | None
         The explanation to print under the refusal: the server's own rows when it named them
-        (fictora-drama #498), a fix for a named frame-cast refusal, else (an older server's bare
-        copy) the fields sent and the strict ones. ``None`` when it is not a beat or frame refusal
-        the kit explains.
+        (fictora-drama #498), a fix for a named frame-cast refusal, else the fields sent and the
+        ones the edit changed. ``None`` when it is not a beat or frame refusal the kit explains.
     """
 
     if patch.get("frames"):
@@ -220,7 +157,6 @@ def explain_invalid_patch(
         return f"  fix: {FRAME_CAST_FIXES[code]}"
     if code != INVALID_PATCH:
         return None
-    body = entry.get(holder) if isinstance(entry, Mapping) else None
     fields = changed_fields(changed)
     sent = [key for key in (entry or {}) if key not in ("frame_id", "beat_id")]
     carried = (
@@ -238,44 +174,12 @@ def explain_invalid_patch(
         if any(OLD_CAST_RULE in row for row in named) or OLD_CAST_RULE in message:
             lines.append(f"  fix: {OLDER_CAST_FIX}")
         return "\n".join([*lines, "  what the request carried:", carried])
-    lines = [
-        "  the server gave no field detail for this refusal (a deploy older than fictora-drama #498). "
-        "What the request carried:",
-        carried,
-    ]
-    suspects: list[str] = []
-    for path in fields:
-        leaf = path.split(".")[-1]
-        top = path.split(".")[0]
-        value = _value_at(body, path)
-        allowed = (
-            list(CELL_ROLES)
-            if leaf == "cell_role"
-            else list(LINE_DELIVERIES)
-            if leaf == "delivery"
-            else None
-        )
-        if allowed is not None and value is not None and str(value) not in allowed:
-            suspects.append(
-                f"    {path} = {value!r} is not a value the server takes: {', '.join(allowed)}"
-            )
-            continue
-        rule = STRICT_FIELDS.get(leaf) or STRICT_FIELDS.get(top)
-        if rule:
-            suspects.append(f"    {path}: {rule}")
-        elif value in ("", None) or (isinstance(value, str) and not value.strip()):
-            suspects.append(
-                f"    {path}: the server refuses a blank or null text field"
-            )
-    if suspects:
-        lines.append("  likely at fault (fields the server holds to a rule):")
-        lines += suspects
-    else:
-        lines.append(
-            "  none of the changed fields is one the kit knows to be strict: check the value's type "
-            "(a list field wants a JSON list, e.g. --set 'story_objects=[\"a cup\"]') and that no text is blank"
-        )
-    return "\n".join(lines)
+    return "\n".join(
+        [
+            "  the server gave no field detail for this refusal. What the request carried:",
+            carried,
+        ]
+    )
 
 
 def refusal_code(message: str) -> str:

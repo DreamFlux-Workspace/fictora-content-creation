@@ -11,7 +11,6 @@ import pytest
 
 from creation import episode_commands as ec
 from creation.cli_produce import main as produce_main
-from creation.patch_refusal import LINE_DELIVERIES, delivery_values
 from fake_api import FakeApi, capabilities_doc
 
 ALL = (
@@ -51,24 +50,15 @@ def _sent(api: FakeApi) -> list[str]:
     return [f"{m} {p}" for m, p, *_ in api.calls if m in ("PATCH", "POST")]
 
 
-def test_edit_help_lists_the_delivery_values(
+def test_edit_help_says_delivery_is_checked_against_the_deploys_list(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     with pytest.raises(SystemExit):
         produce_main(["edit", "--help"])
     out = " ".join(capsys.readouterr().out.split())
     assert "delivery" in out
-    for value in ALL:
-        assert value in out
-
-
-def test_the_fallback_list_is_the_servers_enum() -> None:
-    assert tuple(LINE_DELIVERIES) == ALL
-    assert delivery_values(None) == (list(ALL), "the kit's list")
-    assert delivery_values(["cold", "sighing"]) == (
-        ["cold", "sighing"],
-        "this deploy's capabilities",
-    )
+    assert "against the deploy's list before sending" in out
+    assert "whispered" not in out, "the kit keeps no copy of the server's list"
 
 
 def test_a_wrong_delivery_is_stopped_before_anything_is_sent(
@@ -115,12 +105,14 @@ def test_a_value_only_a_newer_deploy_lists_is_read_from_its_capabilities(
     assert '"delivery": "sighing"' in _sent_text(api)
 
 
-def test_a_deploy_without_edit_limits_uses_the_kits_list(
+def test_a_deploy_without_edit_limits_gets_the_value_unchecked(
     desk: Path, api: FakeApi
 ) -> None:
     api.routes[("GET", "/v1/capabilities")] = capabilities_doc()
+    _with_delivery_field(api)
+    _stop_at_preview(api)
 
-    with pytest.raises(ec.CommandStopped, match="the kit's list"):
+    with pytest.raises(ec.CommandStopped, match="test_stop"):
         ec.run_edit(
             desk,
             episode=1,
@@ -128,7 +120,8 @@ def test_a_deploy_without_edit_limits_uses_the_kits_list(
             assignments=[("delivery", "sobbing")],
             out=io.StringIO(),
         )
-    assert _sent(api) == []
+
+    assert '"delivery": "sobbing"' in _sent_text(api), "the server's refusal answers"
 
 
 def test_null_clears_the_delivery_without_a_capabilities_read(

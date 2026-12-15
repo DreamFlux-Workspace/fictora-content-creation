@@ -13,11 +13,17 @@ from creation.episode_commands import CommandStopped, _apply
 from fake_api import FakeApi, capabilities_doc, spine_fixture
 
 
-def test_story_signs_can_be_set_on_a_frame_that_has_none() -> None:
+def test_a_listed_field_can_be_set_on_a_frame_that_has_none() -> None:
     brief = {"story_moment": "Ren hangs the sign back", "location": "doorway"}
     signs = [{"text": "営業中", "where": "the wooden shop sign on the beam"}]
 
-    _apply(brief, "story_signs", signs, label="visual_brief")
+    _apply(
+        brief,
+        "story_signs",
+        signs,
+        label="visual_brief",
+        absent_ok=frozenset({"story_signs"}),
+    )
 
     assert brief["story_signs"] == signs
 
@@ -128,7 +134,7 @@ def test_an_unknown_key_refuses_the_whole_command_and_sends_nothing(
     assert _sent(api) == [], "all or nothing: not even shot_scale goes"
 
 
-def test_without_edit_limits_the_kits_list_still_takes_expression_cause(
+def test_without_edit_limits_every_absent_key_goes_to_the_server(
     desk: Path, api: FakeApi
 ) -> None:
     _frame(api)["visual_brief"].pop("expression_cause", None)
@@ -138,9 +144,14 @@ def test_without_edit_limits_the_kits_list_still_takes_expression_cause(
         desk,
         episode=1,
         frame="frame_episode_01_02",
-        assignments=[ec.parse_assignment("expression_cause=the door opens")],
+        assignments=[
+            ec.parse_assignment("expression_cause=the door opens"),
+            ec.parse_assignment("weather_note=light rain"),
+        ],
         out=io.StringIO(),
     )
 
     (patch,) = [body["patch"] for m, _, body, _ in api.calls if m == "PATCH" and body]
-    assert patch["frames"][0]["visual_brief"]["expression_cause"] == "the door opens"
+    sent = patch["frames"][0]["visual_brief"]
+    assert sent["expression_cause"] == "the door opens"
+    assert sent["weather_note"] == "light rain"

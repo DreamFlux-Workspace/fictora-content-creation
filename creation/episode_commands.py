@@ -139,10 +139,8 @@ from creation.ops.notes import append_run_note
 from creation.ops.state import GateRecord, episode_by_ordinal, load_series, save_series
 from creation.patch_refusal import (
     INVALID_PATCH,
-    LINE_DELIVERIES,
     STRICT_FIELDS,
     delivery_refusal,
-    delivery_values,
     explain_invalid_patch,
     server_named_rules,
 )
@@ -1139,63 +1137,38 @@ def author_direction(
     }
 
 
-#: ``author --line`` limit when the deploy's ``edit_limits`` do not say (``DramaPilotEpisodeDirection.line``).
-DIRECTION_LINE_LIMIT = 400
-
-
 def check_direction_length(
-    run: DramaApiRunSession, line: str, *, out: Any, label: str = "author"
-) -> int:
-    """Count an ``author --line`` direction and stop before sending one the server would refuse (HTTP 422).
+    run: DramaApiRunSession, line: str, *, label: str = "author"
+) -> None:
+    """Stop an ``author --line`` direction longer than the deploy's limit, before anything is sent.
 
-    A line within :data:`DIRECTION_LINE_LIMIT` is sent without a schema read. A
-    longer one is checked against the deploy's own limit
-    (``edit_limits.direction_line_max``), so a deploy that raised it takes the
-    longer line; when the deploy does not say, the default holds.
+    The limit is the deploy's ``edit_limits.direction_line_max``. When the deploy
+    does not say, the line is sent as it is and the server's own refusal (HTTP 422)
+    answers.
 
     Parameters
     ----------
     run
-        Session (reads ``GET /v1/capabilities`` only for a long line).
+        Session (reads ``GET /v1/capabilities``).
     line
         The direction, whitespace already collapsed (the server collapses it too).
-    out
-        Where the count is said when the line is long but allowed.
     label
         The command saying it (``author``, ``rewrite``).
-
-    Returns
-    -------
-    int
-        The limit the line was checked against.
 
     Raises
     ------
     CommandStopped
-        The line is longer than the limit; nothing was sent.
+        The line is longer than the deploy's limit; nothing was sent.
     """
 
+    limit = (edit_limits(run) or {}).get("direction_line_max")
     count = len(line)
-    if count <= DIRECTION_LINE_LIMIT:
-        return DIRECTION_LINE_LIMIT
-    read = (edit_limits(run) or {}).get("direction_line_max")
-    limit = read or DIRECTION_LINE_LIMIT
-    source = (
-        "this deploy's capabilities"
-        if read
-        else "the known limit; this deploy's capabilities did not say"
-    )
-    if count > limit:
+    if limit is not None and count > limit:
         raise CommandStopped(
-            f"--line is {count} characters; the server takes at most {limit} ({source}). Nothing was sent. "
-            f"Cut it by {count - limit} characters: keep where the episode goes and what turns, and leave "
-            f"staging to the script edit after `{label}`."
+            f"--line is {count} characters; the server takes at most {limit} (this deploy's capabilities). "
+            f"Nothing was sent. Cut it by {count - limit} characters: keep where the episode goes and what "
+            f"turns, and leave staging to the script edit after `{label}`."
         )
-    print(
-        f"[{label}] --line is {count} characters (this deploy takes up to {limit}).",
-        file=out,
-    )
-    return limit
 
 
 def voices_unconfirmed_stop(
@@ -1327,7 +1300,7 @@ def run_author(
         )
     if direction and direction.get("line"):
         try:
-            check_direction_length(run, str(direction["line"]), out=sys.stderr)
+            check_direction_length(run, str(direction["line"]))
         except CommandStopped:
             run.client.close()
             raise
@@ -1581,7 +1554,7 @@ def run_rewrite(
             raise CommandStopped(
                 "a take is in flight on this desk; finish it (`step`) before re-writing an episode"
             )
-        check_direction_length(run, text, out=sys.stderr, label="rewrite")
+        check_direction_length(run, text, label="rewrite")
         cfg = load_production_config(desk)
         spine_id = state.spine_id or ""
         spine = run.spine(spine_id)
@@ -1831,30 +1804,13 @@ def parse_assignment(raw: str) -> tuple[str, Any]:
     return key.strip(), value
 
 
-#: visual_brief fields the server may leave out of a saved frame while they are empty
-#: (server #583: ``story_signs``; ``expression_cause``, the reaction fields, ...);
-#: ``edit --frame --set`` may still set them. Used when the deploy's ``edit_limits``
-#: do not list the frame brief's fields (that list answers first).
-OPTIONAL_VISUAL_BRIEF_FIELDS = frozenset(
-    {
-        "story_signs",
-        "expression_cause",
-        "unnamed_figures",
-        "cell_role",
-        "reaction_kind",
-        "reaction_cast_id",
-        "row_direction",
-    }
-)
-
-
 def _apply(
     target: Any,
     key: str,
     value: Any,
     *,
     label: str,
-    absent_ok: frozenset[str] = OPTIONAL_VISUAL_BRIEF_FIELDS,
+    absent_ok: frozenset[str] = frozenset(),
 ) -> None:
     """Set a dotted ``key`` inside ``target``; a numeric part indexes a list (``subject_blocking.0.pose``).
 
@@ -1884,7 +1840,6 @@ def _apply(
         )
     if head not in target:
         if not rest and label.endswith("visual_brief") and head in absent_ok:
-            # Optional fields the server leaves out of a saved frame when empty.
             target[head] = value
             return
         raise CommandStopped(
@@ -2416,15 +2371,15 @@ def _frame_settable(
     stored: Mapping[str, Any],
     assignments: Sequence[tuple[str, Any]],
     brief_fields: Callable[[], frozenset[str] | None] | None,
-) -> frozenset[str]:
+) -> frozenset[str] | None:
     """The absent brief fields this edit may set; refuses every unknown key at once, before anything is sent.
 
-    A key the saved frame lacks is still a brief field when the deploy's schema
-    lists it (``brief_fields``, read from its ``edit_limits`` only when a key is
-    absent), else when the kit knows the server leaves it out while empty
-    (:data:`OPTIONAL_VISUAL_BRIEF_FIELDS`). L-20261006-36: ``expression_cause``,
-    which names the cause of a row's change of mood, was refused and took every other field
-    of the command with it.
+    A key the saved frame lacks is a brief field only when the deploy lists it
+    (``brief_fields``, read from its ``edit_limits.frame_brief_fields`` only when a key is
+    absent). When the deploy lists none, ``None`` comes back: every absent key goes through
+    and the server refuses an unknown one. L-20261006-36: ``expression_cause``, which names
+    the cause of a row's change of mood, was refused and took every other field of the
+    command with it.
     """
 
     absent = [
@@ -2432,28 +2387,22 @@ def _frame_settable(
         for key, _ in assignments
         if key != "cast_refs" and key.partition(".")[0] not in stored
     ]
-    if not absent:
-        return OPTIONAL_VISUAL_BRIEF_FIELDS
-    listed = brief_fields() if brief_fields is not None else None
-    settable = (listed or frozenset()) | OPTIONAL_VISUAL_BRIEF_FIELDS
-    unknown = sorted({head for head in absent if head not in settable})
+    listed = brief_fields() if absent and brief_fields is not None else None
+    if not listed:
+        return None
+    unknown = sorted({head for head in absent if head not in listed})
     if unknown:
-        source = (
-            "this deploy's capabilities"
-            if listed
-            else "the kit's list (this deploy's capabilities did not say)"
-        )
         raise CommandStopped(
-            f"visual_brief has no field {', '.join(repr(k) for k in unknown)} ({source}); "
+            f"visual_brief has no field {', '.join(repr(k) for k in unknown)} (this deploy's capabilities); "
             f"the saved frame has: {', '.join(sorted(stored))}"
             + (
-                f"; the brief also takes: {', '.join(sorted(settable - set(stored)))}"
-                if settable - set(stored)
+                f"; the brief also takes: {', '.join(sorted(listed - set(stored)))}"
+                if listed - set(stored)
                 else ""
             )
             + ". Nothing was sent: fix the key(s) and send the whole command again."
         )
-    return settable
+    return listed
 
 
 def _frame_patch(
@@ -2484,6 +2433,8 @@ def _frame_patch(
     frame_id = found["frame_id"]
     stored = found.get("visual_brief") or {}
     settable = _frame_settable(stored, assignments, brief_fields)
+    if settable is None:
+        settable = frozenset(key.partition(".")[0] for key, _ in assignments)
     brief = copy.deepcopy(stored)
     wanted_refs: list[str] | None = None
     for key, value in assignments:
@@ -2968,7 +2919,7 @@ def _invalid_patch_fix(message: str) -> str:
         return f"{REFUSAL_FIXES[INVALID_PATCH]} (not on the story: {unknown})"
     if named is None:
         return (
-            "the server named no field (a deploy older than fictora-drama #498). One common cause: "
+            "the server named no field. One common cause: "
             + REFUSAL_FIXES[INVALID_PATCH]
         )
     hints = []
@@ -3930,8 +3881,9 @@ def _check_delivery(
 ) -> None:
     """Stop a ``--set delivery=…`` the server would refuse, before anything is sent (L-20260923-3).
 
-    The values come from the deploy's ``edit_limits`` (one free read, only when a delivery is set),
-    else :data:`creation.patch_refusal.LINE_DELIVERIES`. ``null`` clears it and needs no read.
+    The values come from the deploy's ``edit_limits`` (one free read, only when a delivery is set).
+    When the deploy lists none, the value is sent and the server's own refusal answers.
+    ``null`` clears it and needs no read.
     """
 
     wanted = [value for key, value in assignments if key.split(".")[-1] == "delivery"]
@@ -3949,9 +3901,11 @@ def _check_delivery(
         limits = edit_limits(check)
     finally:
         check.client.close()
-    values, source = delivery_values((limits or {}).get("line_deliveries"))
+    values = (limits or {}).get("line_deliveries")
+    if not values:
+        return
     for value in wanted:
-        refused = delivery_refusal(value, values, source)
+        refused = delivery_refusal(value, values)
         if refused:
             raise CommandStopped(refused)
 
@@ -8409,9 +8363,8 @@ def add_episode_parsers(
         default=[],
         metavar="KEY=VALUE",
         help='motion_direction field (beat) or visual_brief field (frame). Dotted keys; a number indexes a list (subject_blocking.0.pose). A value starting with " [ { (or null/true/false) is JSON: \'shot_scale="extreme close-up"\' stores the text without quotes; plain text works too. On a frame, cast_refs=["Hana"] (names or ids) changes who is in the shot. '
-        "On a beat, delivery (how the speaker plays the line) is one of "
-        + ", ".join(LINE_DELIVERIES)
-        + ", or null for plain; checked before sending.",
+        "On a beat, delivery (how the speaker plays the line; null for plain) is checked "
+        "against the deploy's list before sending.",
     )
     edit.add_argument("--text", default=None, help="Line: the English script text.")
     edit.add_argument(

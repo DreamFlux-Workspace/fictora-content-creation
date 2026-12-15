@@ -97,7 +97,7 @@ def _refuse_preview(api: FakeApi) -> None:
     api.routes[("POST", "/v1/spines/sp1/cascade/preview")] = refuse
 
 
-def test_a_bare_invalid_patch_names_the_changed_field_and_what_the_kit_knows_it_takes(
+def test_a_bare_invalid_patch_names_the_changed_field_without_guessing_its_rule(
     desk: Path, api: FakeApi
 ) -> None:
     _refuse_preview(api)
@@ -115,32 +115,11 @@ def test_a_bare_invalid_patch_names_the_changed_field_and_what_the_kit_knows_it_
     assert "invalid_patch: The cascade preview edit is invalid." in text
     assert "visual_brief on frame_episode_01_02" in text
     assert "this edit changed: cell_role" in text
-    assert (
-        "cell_role = 'hero' is not a value the server takes: anchor, reaction, action, insert, cover"
-        in text
+    assert "is not a value the server takes" not in text, (
+        "the kit keeps no copy of the server's enums"
     )
     # Not the line-edit fix the same code means on a line edit.
     assert "an id is not on the story" not in text
-
-
-def test_the_known_strict_fields_are_named(desk: Path, api: FakeApi) -> None:
-    _refuse_preview(api)
-    for frame in api.spine_doc["frames"]:
-        frame["visual_brief"]["reaction_kind"] = None  # stored briefs carry the key
-
-    with pytest.raises(ec.CommandStopped) as stopped:
-        ec.run_edit(
-            desk,
-            episode=1,
-            frame="frame_episode_01_02",
-            assignments=[("reaction_kind", "surprised"), ("cell_role", "hero")],
-            out=io.StringIO(),
-        )
-
-    text = str(stopped.value)
-    assert "cell_role = 'hero' is not a value the server takes" in text
-    assert "reaction_kind: a kind from the deploy's expression library" in text
-    assert "use `--expression` instead of --set" in text
 
 
 def test_a_line_edit_refusal_keeps_its_own_fix(desk: Path, api: FakeApi) -> None:
