@@ -3874,7 +3874,7 @@ def _guard_strand(
 def _check_delivery(
     desk: Path, assignments: Sequence[tuple[str, Any]], *, beat: str | None
 ) -> None:
-    """Stop a ``--set delivery=…`` the server would refuse, before anything is sent .
+    """Stop a ``--set delivery=…`` the server would refuse, before anything is sent.
 
     The values come from the deploy's ``edit_limits`` (one free read, only when a delivery is set).
     When the deploy lists none, the value is sent and the server's own refusal answers.
@@ -8285,8 +8285,7 @@ def add_episode_parsers(
     author.add_argument(
         "--line",
         default=None,
-        help="The human's own direction for this episode (400 characters at most, or the deploy's own limit; "
-        "counted before sending).",
+        help="The human's own direction for this episode (checked against the deploy's limit before sending).",
     )
     author.add_argument(
         "--title", default=None, help="With --line: a short name for it."
