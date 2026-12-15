@@ -85,3 +85,17 @@ def test_the_cli_takes_again_for_a_board(desk: Path, api: FakeApi) -> None:
         == 0
     )
     assert len(api.posted(APPROVE)) == 1
+
+
+def test_a_first_approve_records_this_episodes_board_not_a_stale_one(
+    desk: Path, api: FakeApi
+) -> None:
+    board = _redrawn_board(desk, api)
+    set_phase(
+        desk, "wait_board", board_paths={"t1": "ep00/boards/board-ep00-t1-v3.png"}
+    )
+
+    orchestrate.approve_gate(desk, gate="board")
+
+    take = episode_by_ordinal(load_series(desk), 1).takes[0]
+    assert take.board.status == "approved" and board.name in str(take.board.path)
