@@ -8162,6 +8162,7 @@ EPISODE_COMMANDS = frozenset(
         "check-lines",
         "film",
         "finish-again",
+        "remove-model-music",
         "collect-takes",
     }
 )
@@ -9171,6 +9172,23 @@ def add_episode_parsers(
     finish.add_argument("--desk", type=Path, required=True)
     finish.add_argument("--episode", type=int, required=True)
 
+    unmusic = sub.add_parser(
+        "remove-model-music",
+        help=(
+            "Take the video model's own music out of delivered HappyWan episodes and lay the music each "
+            "episode's music card asks for: no new takes, the creator pays $0. Prints the server's quote; "
+            "--confirm-spend starts it."
+        ),
+    )
+    unmusic.add_argument("--desk", type=Path, required=True)
+    unmusic.add_argument(
+        "--episode", type=int, action="append", help="Repeat for more episodes."
+    )
+    unmusic.add_argument(
+        "--all", action="store_true", help="Every episode of the story."
+    )
+    unmusic.add_argument("--confirm-spend", action="store_true")
+
     collect = sub.add_parser(
         "collect-takes",
         help=(
@@ -9559,6 +9577,16 @@ def dispatch_episode(args: argparse.Namespace) -> int:
             from creation.finish_again import run_finish_again
 
             run_finish_again(args.desk, episode=args.episode)
+            return 0
+        if args.command == "remove-model-music":
+            from creation.remove_model_music import run_remove_model_music
+
+            run_remove_model_music(
+                args.desk,
+                episodes=args.episode,
+                all_episodes=args.all,
+                confirm_spend=args.confirm_spend,
+            )
             return 0
         if args.command == "collect-takes":
             from creation.collect_stuck import run_collect_takes
