@@ -310,11 +310,11 @@ def test_edit_limits_are_read_from_the_capabilities_and_checked() -> None:
     assert edit_limits(_Answers(200, {"edit_limits": block})) == block
 
 
-def test_edit_limits_are_none_when_an_older_deploy_sends_none() -> None:
-    assert edit_limits(_Answers(200, CAPABILITIES)) is None
-    assert edit_limits(_Answers(404, {"detail": "Not Found"})) is None
-    assert edit_limits(_Answers(200, "not json")) is None
-    assert edit_limits(_Answers(200, {"edit_limits": []})) is None
+def test_edit_limits_are_empty_when_an_older_deploy_sends_none() -> None:
+    assert edit_limits(_Answers(200, CAPABILITIES)) == {}
+    assert edit_limits(_Answers(404, {"detail": "Not Found"})) == {}
+    assert edit_limits(_Answers(200, "not json")) == {}
+    assert edit_limits(_Answers(200, {"edit_limits": []})) == {}
 
 
 def test_an_edit_limit_of_the_wrong_shape_is_dropped_and_the_rest_kept() -> None:
@@ -327,6 +327,5 @@ def test_an_edit_limit_of_the_wrong_shape_is_dropped_and_the_rest_kept() -> None
         "frame_brief_fields": ["location"]
     }
     assert (
-        edit_limits(_Answers(200, {"edit_limits": {"direction_line_max": True}}))
-        is None
+        edit_limits(_Answers(200, {"edit_limits": {"direction_line_max": True}})) == {}
     )
