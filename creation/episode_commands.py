@@ -9176,7 +9176,7 @@ def add_episode_parsers(
         "remove-model-music",
         help=(
             "Take the video model's own music out of delivered HappyWan episodes and lay the music each "
-            "episode's music card asks for: no new takes, the creator pays $0. Prints the server's quote; "
+            "episode's music card asks for (or --music): no new takes, the creator pays $0. Prints the server's quote; "
             "--confirm-spend starts it."
         ),
     )
@@ -9186,6 +9186,11 @@ def add_episode_parsers(
     )
     unmusic.add_argument(
         "--all", action="store_true", help="Every episode of the story."
+    )
+    unmusic.add_argument(
+        "--music",
+        choices=("ours", "none"),
+        help="Our track or no music, over the episode's music card (a delivered episode's card is locked).",
     )
     unmusic.add_argument("--confirm-spend", action="store_true")
 
@@ -9586,6 +9591,7 @@ def dispatch_episode(args: argparse.Namespace) -> int:
                 episodes=args.episode,
                 all_episodes=args.all,
                 confirm_spend=args.confirm_spend,
+                music=args.music,
             )
             return 0
         if args.command == "collect-takes":

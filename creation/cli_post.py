@@ -742,6 +742,11 @@ def add_post_parsers(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -
         nargs="?",
         help='Your own feeling, with the option that takes your own words: N "warm and hopeful".',
     )
+    feeling.add_argument(
+        "--few-cues",
+        action="store_true",
+        help="With N: play the track as a few short cues with silence between, not under the whole episode.",
+    )
 
     music = sub.add_parser(
         "music",
@@ -1139,8 +1144,15 @@ def dispatch_post(args: argparse.Namespace) -> int:
     if args.command == "music-feeling":
         from creation.music_feeling import run_music_feeling
 
+        if args.few_cues and args.choice is None:
+            print("--few-cues goes with an answer: N (and the words for your own).")
+            return 2
         return run_music_feeling(
-            args.desk, episode=args.episode, choice=args.choice, words=args.words
+            args.desk,
+            episode=args.episode,
+            choice=args.choice,
+            words=args.words,
+            few_cues=args.few_cues,
         )
     if args.command == "music":
         from creation.post.episode_music import run_episode_music

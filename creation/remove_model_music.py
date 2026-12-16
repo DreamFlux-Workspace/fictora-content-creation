@@ -2,8 +2,7 @@
 
 The server (fictora-drama ``POST /v1/spines/{id}/episodes/{n}/remove-model-music``) decides everything:
 which cut plays, which takes it keeps, the music the episode's music card asks for, and the quote. This
-module only asks for the quote, prints it, and starts it when the operator adds ``--confirm-spend``. The
-kit keeps nothing of its own.
+module only asks for the quote, prints it, and starts it when the operator adds ``--confirm-spend``.
 """
 
 from __future__ import annotations
@@ -14,17 +13,11 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from creation.harness.http_util import api_error_text
+from creation.harness.http_util import api_error_text, envelope_code
 
 
 def _path(spine_id: str, episode: int) -> str:
     return f"/v1/spines/{spine_id}/episodes/{episode}/remove-model-music"
-
-
-def _error_code(answer: Any) -> str | None:
-    error = answer.get("error") if isinstance(answer, Mapping) else None
-    code = error.get("code") if isinstance(error, Mapping) else None
-    return code if isinstance(code, str) else None
 
 
 def _quote_line(episode: int, quote: Mapping[str, Any]) -> str:
@@ -35,20 +28,22 @@ def _quote_line(episode: int, quote: Mapping[str, Any]) -> str:
 
 
 def _one_episode(
-    run: Any, spine_id: str, episode: int, *, confirm_spend: bool
+    run: Any, spine_id: str, episode: int, *, confirm_spend: bool, music: str | None
 ) -> tuple[str | None, bool]:
     """One episode's line (``None``: the story has no such episode), and whether the server could not answer."""
 
-    status, quote = run.post_optional(_path(spine_id, episode), {})
+    asked = {} if music is None else {"music": music}
+    status, quote = run.post_optional(_path(spine_id, episode), asked)
     if status != 200 or not isinstance(quote, Mapping):
-        if _error_code(quote) == "episode_not_found":
+        if envelope_code(quote) == "episode_not_found":
             return None, True
         return f"Episode {episode}: not started. {api_error_text(quote)}", status >= 500
     line = _quote_line(episode, quote)
     if not confirm_spend:
         return line, False
     status, started = run.post_optional(
-        _path(spine_id, episode), {"dry_run": False, "plan_id": quote.get("plan_id")}
+        _path(spine_id, episode),
+        {**asked, "dry_run": False, "plan_id": quote.get("plan_id")},
     )
     if status not in (200, 202) or not isinstance(started, Mapping):
         return (
@@ -68,6 +63,7 @@ def run_remove_model_music(
     episodes: list[int] | None = None,
     all_episodes: bool = False,
     confirm_spend: bool = False,
+    music: str | None = None,
     out: Any = None,
 ) -> str:
     """Quote, or with ``confirm_spend`` start, taking the model's music out of each named episode.
@@ -82,6 +78,8 @@ def run_remove_model_music(
         Every episode of the story, from 1 until the server has no more.
     confirm_spend
         Start each quoted episode; without it nothing is started.
+    music
+        ``ours`` or ``none``, over each episode's music card; ``None`` keeps the card's answer.
     out
         Text stream.
 
@@ -111,7 +109,7 @@ def run_remove_model_music(
     try:
         for episode in itertools.count(1) if all_episodes else wanted:
             line, stop = _one_episode(
-                run, spine_id, episode, confirm_spend=confirm_spend
+                run, spine_id, episode, confirm_spend=confirm_spend, music=music
             )
             if line is None and all_episodes:
                 break

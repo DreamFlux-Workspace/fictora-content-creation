@@ -149,3 +149,14 @@ def test_no_episode_named_is_stopped_before_anything_is_sent(
     with pytest.raises(CommandStopped, match="1 or more"):
         run_remove_model_music(desk, episodes=[0])
     assert api.posted(_path(1)) == []
+
+
+def test_music_is_sent_with_the_quote_and_the_start(desk: Path, api: FakeApi) -> None:
+    _route(api, 1)
+
+    run_remove_model_music(desk, episodes=[1], confirm_spend=True, music="none")
+
+    assert api.posted(_path(1)) == [
+        {"music": "none"},
+        {"music": "none", "dry_run": False, "plan_id": "mmr_1"},
+    ]
