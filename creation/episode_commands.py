@@ -7694,8 +7694,16 @@ def _run_film(
         print("[film] Sending the film to the server…", file=sys.stderr, flush=True)
         try:
             job = stages.post_video_generation(
-                run, body, idempotency_key=str(pending["key"])
+                run,
+                body,
+                idempotency_key=str(pending["key"]),
+                spend_confirmed=confirm_spend,
             )
+        except stages.FilmSpendNotConfirmed as exc:
+            _note(
+                desk, episode, f"film {what} refused, nothing charged: no explicit yes"
+            )
+            raise CommandStopped(str(exc)) from None
         except stages.SingleFrameStartRefused as exc:
             # Nothing was admitted: let the unit go and move to a fresh key, so
             # a film with another choice never reuses this key with another body.

@@ -944,6 +944,16 @@ class SingleFrameStartRefused(SystemExit):
     """The server refused ``single_frame_start``; nothing was admitted or charged."""
 
 
+FILM_SPEND_NOT_CONFIRMED = "film_spend_not_confirmed"
+FILM_SPEND_NOT_CONFIRMED_LINE = (
+    "The server wants an explicit yes for this paid film. Re-run with --confirm-spend."
+)
+
+
+class FilmSpendNotConfirmed(RuntimeError):
+    """The server refused the film for want of the operator's yes; nothing was admitted or charged."""
+
+
 def video_enrol_key(prefix: str, episode: int, suffix: str = "") -> str:
     """Return the idempotency key ``step`` films episode ``episode`` under.
 
@@ -977,7 +987,11 @@ def _server_code(text: str) -> str | None:
 
 
 def post_video_generation(
-    run: DramaApiRunSession, body: dict[str, Any], *, idempotency_key: str
+    run: DramaApiRunSession,
+    body: dict[str, Any],
+    *,
+    idempotency_key: str,
+    spend_confirmed: bool = False,
 ) -> dict[str, Any]:
     """POST the take request and print the server's quote.
 
@@ -993,16 +1007,29 @@ def post_video_generation(
         ``POST /v1/video-generations`` body.
     idempotency_key
         Key for the enrol.
+    spend_confirmed
+        The operator's ``--confirm-spend`` was given: the body carries ``spend_confirmed: true``.
+        Never set without it.
 
     Returns
     -------
     dict[str, Any]
         The admitted job.
+
+    Raises
+    ------
+    FilmSpendNotConfirmed
+        The server answered ``film_spend_not_confirmed``; nothing is sent again.
     """
 
+    sent = {**body, "spend_confirmed": True} if spend_confirmed else body
     try:
-        job = run.post("/v1/video-generations", body, idempotency_key=idempotency_key)
+        job = run.post("/v1/video-generations", sent, idempotency_key=idempotency_key)
     except SystemExit as exc:
+        refused = getattr(exc, "body", None)
+        error = refused.get("error") if isinstance(refused, dict) else None
+        if isinstance(error, dict) and error.get("code") == FILM_SPEND_NOT_CONFIRMED:
+            raise FilmSpendNotConfirmed(FILM_SPEND_NOT_CONFIRMED_LINE) from None
         text = str(exc.code)
         if "single_frame_start" in body and "single_frame_start" in text:
             # 403 on a creator session, 422 on a lane or run it does not apply
@@ -1197,6 +1224,7 @@ def enrol_video(
     seed_attempt: int | None = None,
     expected_clips: int | None = None,
     single_frame_start: bool | None = None,
+    spend_confirmed: bool = False,
 ) -> dict[str, Any]:
     """Film episode ``episode``'s takes and collect them raw (hosted delivery only when asked and available).
 
@@ -1221,6 +1249,8 @@ def enrol_video(
     single_frame_start
         The opening choice (:func:`video_request_body`); the caller keeps it
         per key so a resume sends the same body.
+    spend_confirmed
+        The operator's yes to the spend; :func:`post_video_generation` sends it on.
 
     Returns
     -------
@@ -1251,7 +1281,9 @@ def enrol_video(
     )
     run.save("16_video_request.json", body)
     idem = video_enrol_key(run.prefix, episode, video_idempotency_suffix)
-    job = post_video_generation(run, body, idempotency_key=idem)
+    job = post_video_generation(
+        run, body, idempotency_key=idem, spend_confirmed=spend_confirmed
+    )
     run.save("16_video_enrol.json", job)
     job_id = str(job["job_id"])
     raw = wait_for_raw_scene_clips(
@@ -1280,6 +1312,8 @@ __all__ = [
     "enrol_cast",
     "enrol_video",
     "estimate_batch",
+    "FILM_SPEND_NOT_CONFIRMED_LINE",
+    "FilmSpendNotConfirmed",
     "REFERENCE_MODE_REMOVED_RESUME",
     "SINGLE_FRAME_START_NOTE",
     "SINGLE_FRAME_START_OFF_NOTE",

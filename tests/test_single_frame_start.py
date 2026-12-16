@@ -70,6 +70,7 @@ def test_film_without_the_flag_sends_the_body_as_before(
 
     (body,) = api30.posted(VIDEO)
     assert "single_frame_start" not in body
+    assert body.pop("spend_confirmed") is True
     # The one field is all the flag adds: built without it, the body is the same bytes.
     built = {
         "spine": api30.spine("sp1"),
