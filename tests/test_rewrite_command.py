@@ -13,7 +13,7 @@ import pytest
 from creation import episode_commands as ec
 from creation.cli_produce import main as produce_main
 from creation.production_state import load_production, save_production
-from fake_api import FakeApi
+from fake_api import FakeApi, capabilities_doc
 
 NOTES = "/v1/spines/sp1/episodes/ep_02/notes"
 REWRITE = "/v1/spines/sp1/pilot-episodes/2/rewrite"
@@ -171,9 +171,11 @@ def test_an_episode_not_written_yet_points_to_author(desk: Path, api: FakeApi) -
     assert [c for c in api.calls if c[0] != "GET"] == []
 
 
-def test_a_line_over_the_author_limit_is_refused_before_sending(
+def test_a_line_over_the_deploy_limit_is_refused_before_sending(
     desk: Path, api: FakeApi
 ) -> None:
+    api.routes[("GET", "/v1/capabilities")] = capabilities_doc(direction_line_max=400)
+
     with pytest.raises(ec.CommandStopped, match="the server takes at most 400"):
         ec.run_rewrite(desk, episode=2, line="x" * 401, out=io.StringIO())
     assert [c for c in api.calls if c[0] != "GET"] == []
