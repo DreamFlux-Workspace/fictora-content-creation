@@ -9192,6 +9192,16 @@ def add_episode_parsers(
         choices=("ours", "none"),
         help="Our track or no music, over the episode's music card (a delivered episode's card is locked).",
     )
+    unmusic.add_argument(
+        "--feeling",
+        metavar="WORDS",
+        help='With --music ours: what the track should feel like, in your words ("quietly eerie").',
+    )
+    unmusic.add_argument(
+        "--few-cues",
+        action="store_true",
+        help="With --music ours: a few short cues with silence between, not under the whole episode.",
+    )
     unmusic.add_argument("--confirm-spend", action="store_true")
 
     collect = sub.add_parser(
@@ -9592,6 +9602,8 @@ def dispatch_episode(args: argparse.Namespace) -> int:
                 all_episodes=args.all,
                 confirm_spend=args.confirm_spend,
                 music=args.music,
+                feeling=args.feeling,
+                few_cues=args.few_cues,
             )
             return 0
         if args.command == "collect-takes":

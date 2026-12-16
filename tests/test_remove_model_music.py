@@ -160,3 +160,36 @@ def test_music_is_sent_with_the_quote_and_the_start(desk: Path, api: FakeApi) ->
         {"music": "none"},
         {"music": "none", "dry_run": False, "plan_id": "mmr_1"},
     ]
+
+
+def test_the_feeling_and_few_cues_go_with_the_quote_and_the_start_and_the_servers_words_are_printed(
+    desk: Path, api: FakeApi
+) -> None:
+    _route(api, 1)
+    quote = {
+        **_quote(1),
+        "message": 'This lays our track in the feeling "quietly eerie", as a few short cues with silence between.',
+    }
+    asked = {"music": "ours", "feeling": "quietly eerie", "cue_density": "few"}
+
+    def answer(_method: str, _path: str, body: dict[str, Any]) -> Any:
+        if body.get("dry_run") is False:
+            return 202, {"state": "started", "job_id": "job_video_new1"}
+        return 200, quote
+
+    api.routes[("POST", _path(1))] = answer
+
+    text = run_remove_model_music(
+        desk,
+        episodes=[1],
+        confirm_spend=True,
+        music="ours",
+        feeling="quietly eerie",
+        few_cues=True,
+    )
+
+    assert api.posted(_path(1)) == [
+        asked,
+        {**asked, "dry_run": False, "plan_id": "mmr_1"},
+    ]
+    assert 'in the feeling "quietly eerie", as a few short cues' in text

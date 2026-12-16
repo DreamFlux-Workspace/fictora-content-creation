@@ -28,12 +28,16 @@ def _quote_line(episode: int, quote: Mapping[str, Any]) -> str:
 
 
 def _one_episode(
-    run: Any, spine_id: str, episode: int, *, confirm_spend: bool, music: str | None
+    run: Any,
+    spine_id: str,
+    episode: int,
+    *,
+    confirm_spend: bool,
+    asked: Mapping[str, str],
 ) -> tuple[str | None, bool]:
     """One episode's line (``None``: the story has no such episode), and whether the server could not answer."""
 
-    asked = {} if music is None else {"music": music}
-    status, quote = run.post_optional(_path(spine_id, episode), asked)
+    status, quote = run.post_optional(_path(spine_id, episode), dict(asked))
     if status != 200 or not isinstance(quote, Mapping):
         if envelope_code(quote) == "episode_not_found":
             return None, True
@@ -64,6 +68,8 @@ def run_remove_model_music(
     all_episodes: bool = False,
     confirm_spend: bool = False,
     music: str | None = None,
+    feeling: str | None = None,
+    few_cues: bool = False,
     out: Any = None,
 ) -> str:
     """Quote, or with ``confirm_spend`` start, taking the model's music out of each named episode.
@@ -80,6 +86,10 @@ def run_remove_model_music(
         Start each quoted episode; without it nothing is started.
     music
         ``ours`` or ``none``, over each episode's music card; ``None`` keeps the card's answer.
+    feeling
+        Own words for our track; the server writes them to the episode's music answer when it starts.
+    few_cues
+        Our track as a few short cues with silence between, written the same way.
     out
         Text stream.
 
@@ -103,13 +113,22 @@ def run_remove_model_music(
         raise CommandStopped("name an episode with --episode N, or use --all")
     if any(episode < 1 for episode in wanted):
         raise CommandStopped("--episode is 1 or more")
+    asked = {
+        key: value
+        for key, value in (
+            ("music", music),
+            ("feeling", feeling),
+            ("cue_density", "few" if few_cues else None),
+        )
+        if value is not None
+    }
     desk, state, run = episode_commands._desk_session(desk)
     spine_id = state.spine_id or ""
     lines: list[str] = []
     try:
         for episode in itertools.count(1) if all_episodes else wanted:
             line, stop = _one_episode(
-                run, spine_id, episode, confirm_spend=confirm_spend, music=music
+                run, spine_id, episode, confirm_spend=confirm_spend, asked=asked
             )
             if line is None and all_episodes:
                 break
