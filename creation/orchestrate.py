@@ -2528,7 +2528,14 @@ def run_step(
 
         if state.phase == "ready_video":
             print_story_glance(run, state.spine_id, ep)
-            return _film(desk, run, state, cfg=cfg, paths=paths)
+            return _film(
+                desk,
+                run,
+                state,
+                cfg=cfg,
+                paths=paths,
+                spend_confirmed=confirm_spend or _spend_yes,
+            )
 
         if state.phase == "complete":
             return StepResult(
@@ -3004,6 +3011,7 @@ def _film(
     *,
     cfg: Any,
     paths: list[str],
+    spend_confirmed: bool,
 ) -> StepResult:
     """Film the current episode alone (or pick up its job), collect every take raw with its take facts, book spend."""
 
@@ -3066,6 +3074,7 @@ def _film(
                 seed_attempt=seed_attempt_for(desk, episode=ep),
                 expected_clips=expected,
                 single_frame_start=trial,
+                spend_confirmed=spend_confirmed,
             )
         except stages.SingleFrameStartRefused as exc:
             # Nothing was admitted or charged: forget the choice and go back to
@@ -3084,6 +3093,15 @@ def _film(
                 "Filming refused, nothing charged: opening choice not available.",
             )
             raise RuntimeError(str(exc.code)) from None
+        except stages.FilmSpendNotConfirmed as exc:
+            state.video_enrolled_suffix = None
+            state.phase = "wait_spend"
+            save_production(desk, state)
+            _note(
+                _episode_dir(desk, ep),
+                "Filming refused, nothing charged: no explicit yes.",
+            )
+            raise RuntimeError(str(exc)) from None
         except SystemExit as exc:
             hold = voices_hold_text(getattr(exc, "body", None), desk=desk)
             if hold is None:
