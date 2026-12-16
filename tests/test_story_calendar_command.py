@@ -63,13 +63,32 @@ def test_no_flag_sends_nothing(desk: Path, api: FakeApi) -> None:
     assert sent == []
 
 
-@pytest.mark.parametrize("flag", ["2", "=3", "2=x"])
+@pytest.mark.parametrize("flag", ["2", "=3", "2=x", "two=3", "2=-1"])
 def test_a_malformed_pair_is_stopped_before_sending(
     desk: Path, api: FakeApi, flag: str
 ) -> None:
     sent = _server(api, _story(approved=True))
 
-    with pytest.raises(ec.CommandStopped, match="NAME=NUMBER"):
+    with pytest.raises(ec.CommandStopped, match="=NUMBER"):
         scc.run_calendar(desk, gaps=[flag])
+
+    assert sent == []
+
+
+@pytest.mark.parametrize(
+    ("gaps", "days", "says"),
+    [
+        (["2=3", "2=4"], [], "twice"),
+        ([], ["beat_a=1", "beat_a=2"], "twice"),
+        (["1=3"], [], "episode 1"),
+    ],
+)
+def test_duplicates_and_a_gap_on_episode_one_are_stopped_before_sending(
+    desk: Path, api: FakeApi, gaps: list[str], days: list[str], says: str
+) -> None:
+    sent = _server(api, _story(approved=True))
+
+    with pytest.raises(ec.CommandStopped, match=says):
+        scc.run_calendar(desk, gaps=gaps, days=days)
 
     assert sent == []

@@ -20,13 +20,19 @@ from creation.spine_view import episode_id_for
 ON_OFF = ("on", "off")
 
 
-def _pairs(values: Sequence[str], flag: str) -> list[tuple[str, int]]:
+def _pairs(
+    values: Sequence[str], flag: str, *, name_is_number: bool = False
+) -> list[tuple[str, int]]:
     pairs: list[tuple[str, int]] = []
     for value in values:
-        key, _, number = value.partition("=")
-        if not key.strip() or not number.strip().lstrip("-").isdigit():
-            raise ec.CommandStopped(f"{flag} {value!r}: write it as NAME=NUMBER")
-        pairs.append((key.strip(), int(number)))
+        key, _, number = (part.strip() for part in value.partition("="))
+        if not key or not number.isdigit() or (name_is_number and not key.isdigit()):
+            raise ec.CommandStopped(
+                f"{flag} {value!r}: write it as {'EPISODE_NUMBER' if name_is_number else 'BEAT_ID'}=NUMBER"
+            )
+        if any(key == earlier for earlier, _ in pairs):
+            raise ec.CommandStopped(f"{flag} names {key} twice; send one value each")
+        pairs.append((key, int(number)))
     return pairs
 
 
@@ -49,12 +55,15 @@ def calendar_patch(
     if episode_numbers is not None:
         patch["episode_numbers_on_screen"] = episode_numbers == "on"
     if gaps:
+        pairs = _pairs(gaps, "--gap", name_is_number=True)
+        if any(int(ordinal) == 1 for ordinal, _ in pairs):
+            raise ec.CommandStopped("--gap 1=N: episode 1 has no previous episode")
         patch["episodes"] = [
             {
                 "episode_id": episode_id_for(spine, int(ordinal)),
                 "days_after_previous": gap,
             }
-            for ordinal, gap in _pairs(gaps, "--gap")
+            for ordinal, gap in pairs
         ]
     if days:
         patch["beats"] = [
