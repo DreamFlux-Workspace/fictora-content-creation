@@ -18,6 +18,9 @@ FILM_ASK_LOCKED = "film_ask_locked"
 ALREADY_DECIDED = "The music for this episode is already decided."
 
 OLDER_SERVER = "This server doesn't ask about music yet. Nothing was changed."
+FEW_CUES_OLDER_SERVER = (
+    "This server can't play music as a few cues yet. Nothing was changed."
+)
 
 
 class _Api(Protocol):
@@ -94,7 +97,11 @@ def _same_option(a: Mapping[str, Any], b: Mapping[str, Any]) -> bool:
 
 
 def answer_body(
-    view: Mapping[str, Any], option: Mapping[str, Any], words: str | None
+    view: Mapping[str, Any],
+    option: Mapping[str, Any],
+    words: str | None,
+    *,
+    few_cues: bool = False,
 ) -> dict[str, Any] | str:
     """The ``POST`` body for ``option`` of ``view``, or why it can't be sent."""
 
@@ -115,7 +122,8 @@ def answer_body(
         answer = {"kind": kind, "index": option.get("index")}
     else:
         answer = {"kind": kind}
-    return {"spine_version": view.get("spine_version"), "answer": answer}
+    body = {"spine_version": view.get("spine_version"), "answer": answer}
+    return {**body, "cue_density": "few"} if few_cues else body
 
 
 def _own_words_number(options: list[Mapping[str, Any]]) -> int | None:
@@ -166,8 +174,9 @@ def _post(
     view: Mapping[str, Any],
     option: Mapping[str, Any],
     words: str | None,
+    few_cues: bool,
 ) -> tuple[int, Any] | str:
-    body = answer_body(view, option, words)
+    body = answer_body(view, option, words, few_cues=few_cues)
     if isinstance(body, str):
         return body
     return run.post_optional(path, body)
@@ -188,6 +197,7 @@ def ask(
     choice: int | None,
     words: str | None,
     out: TextIO,
+    few_cues: bool = False,
 ) -> int:
     """Print the question, or send the answer (one refetch and retry on a stale version)."""
 
@@ -215,7 +225,7 @@ def ask(
     if isinstance(option, str):
         print(f"!! not saved: {option}.", file=out)
         return NOT_SAVED
-    sent = _post(run, path, view, option, words)
+    sent = _post(run, path, view, option, words, few_cues)
     if (
         not isinstance(sent, str)
         and sent[0] == 409
@@ -236,7 +246,7 @@ def ask(
                 file=out,
             )
             return NOT_SAVED
-        sent = _post(run, path, view, again, words)
+        sent = _post(run, path, view, again, words, few_cues)
     if isinstance(sent, str):
         print(f"!! not saved: {sent}.", file=out)
         return NOT_SAVED
@@ -252,6 +262,9 @@ def ask(
     if older_server(status, saved):
         print(OLDER_SERVER, file=out)
         return 0
+    if few_cues and status == 422 and "cue_density" in str(saved):
+        print(FEW_CUES_OLDER_SERVER, file=out)
+        return NOT_SAVED
     if status >= 400 or not isinstance(saved, Mapping):
         print(f"!! not saved ({_error_text(status, saved)}).", file=out)
         return NOT_SAVED
@@ -267,6 +280,7 @@ def run_music_feeling(
     episode: int,
     choice: int | None = None,
     words: str | None = None,
+    few_cues: bool = False,
     out: TextIO | None = None,
 ) -> int:
     """``fictora-produce music-feeling``: the server's question, or the operator's answer to it.
@@ -291,6 +305,7 @@ def run_music_feeling(
             choice=choice,
             words=words,
             out=out or sys.stdout,
+            few_cues=few_cues,
         )
     finally:
         run.client.close()

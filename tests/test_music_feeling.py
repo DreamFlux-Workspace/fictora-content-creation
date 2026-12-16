@@ -354,3 +354,45 @@ def test_own_words_survive_a_conflict_and_a_reordered_list(
         {"kind": "own_words", "text": "calm"}
     ] * 2
     assert [b["spine_version"] for b in _posts(api)] == ["v1", "v2"]
+
+
+def test_few_cues_sends_the_answer_with_cue_density_few(
+    desk: Path, api: FakeApi
+) -> None:
+    api.routes[("GET", ROUTE)] = _view()
+    api.routes[("POST", ROUTE)] = (
+        200,
+        _view(answer={"kind": "own_words", "text": "eerie"}),
+    )
+
+    assert _run(desk, "4", "eerie", "--few-cues") == 0
+
+    assert _posts(api) == [
+        {
+            "spine_version": "v1",
+            "answer": {"kind": "own_words", "text": "eerie"},
+            "cue_density": "few",
+        }
+    ]
+
+
+def test_few_cues_on_a_server_without_it_says_so_and_saves_nothing(
+    desk: Path, api: FakeApi, capsys: pytest.CaptureFixture[str]
+) -> None:
+    api.routes[("GET", ROUTE)] = _view()
+    api.routes[("POST", ROUTE)] = (
+        422,
+        {"detail": [{"type": "extra_forbidden", "loc": ["body", "cue_density"]}]},
+    )
+
+    assert _run(desk, "1", "--few-cues") == 2
+
+    assert "can't play music as a few cues yet" in capsys.readouterr().out
+
+
+def test_few_cues_without_an_answer_sends_nothing(desk: Path, api: FakeApi) -> None:
+    api.routes[("GET", ROUTE)] = _view()
+
+    assert _run(desk, "--few-cues") == 2
+
+    assert _posts(api) == []
