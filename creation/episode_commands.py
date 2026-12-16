@@ -8146,6 +8146,7 @@ EPISODE_COMMANDS = frozenset(
         "line",
         "cast",
         "cast-exit",
+        "calendar",
         "ending",
         "resume",
         "outfit",
@@ -8727,6 +8728,46 @@ def add_episode_parsers(
         "--clear",
         action="store_true",
         help="Bring them back: writers see them in full again.",
+    )
+
+    calendar = sub.add_parser(
+        "calendar",
+        help="Set the show's date cards on the story (any phase; nothing is redrawn or refilmed): the "
+        "start date, date cards, episode numbers, days between episodes and a beat's story day. The server "
+        "checks every value. Spends nothing.",
+    )
+    calendar.add_argument("--desk", type=Path, required=True)
+    calendar.add_argument(
+        "--start-date",
+        default=None,
+        metavar="YYYY-MM-DD",
+        help="The day episode 1 opens on.",
+    )
+    calendar.add_argument(
+        "--time-cards",
+        choices=("on", "off"),
+        default=None,
+        help="A date card and a dip to black at each day change when finished.",
+    )
+    calendar.add_argument(
+        "--episode-numbers",
+        choices=("on", "off"),
+        default=None,
+        help="Whether episode numbers are shown on screen.",
+    )
+    calendar.add_argument(
+        "--gap",
+        action="append",
+        default=[],
+        metavar="EPISODE=DAYS",
+        help="Days from the previous episode's last day to this one's first (0 = the same day).",
+    )
+    calendar.add_argument(
+        "--day",
+        action="append",
+        default=[],
+        metavar="BEAT_ID=DAY",
+        help="The story day inside its episode a beat starts (1 or more).",
     )
 
     ending = sub.add_parser(
@@ -9414,6 +9455,18 @@ def dispatch_episode(args: argparse.Namespace) -> int:
                 cast=args.cast,
                 after_episode=args.after_episode,
                 clear=args.clear,
+            )
+            return 0
+        if args.command == "calendar":
+            from creation.story_calendar_commands import run_calendar
+
+            run_calendar(
+                args.desk,
+                start_date=args.start_date,
+                time_cards=args.time_cards,
+                episode_numbers=args.episode_numbers,
+                gaps=args.gap,
+                days=args.day,
             )
             return 0
         if args.command == "ending":
