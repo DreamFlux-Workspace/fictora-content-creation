@@ -1,10 +1,4 @@
-"""`calendar`: set a show's date cards on the story. One server call, free, nothing redrawn or refilmed.
-
-The server owns the rules (fictora-drama, story PATCH): the start date is an ISO date, a gap is 0 or more
-days, a story day is 1 to 31, and a beat must exist. These fields are read only when a show is finished,
-so the server takes them at any phase with no cascade. The kit turns flags into the PATCH and prints what
-comes back; it decides nothing and keeps nothing.
-"""
+"""`calendar`: set a show's date cards on the story. One server call, free, nothing redrawn or refilmed."""
 
 from __future__ import annotations
 
