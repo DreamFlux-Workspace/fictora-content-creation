@@ -169,6 +169,7 @@ from creation.harness_rules import (
 from creation import line_fit
 from creation.hook_line import gate_hook_line_lines
 from creation.pitch_card import carry_before_paid_step
+from creation.staging_notices import staging_notice_lines
 from creation.story_glance import print_story_glance
 from creation.stranded_voice import explain_film_refusal, stranded_preflight
 from creation.stylised_only import BriefNoticePause
@@ -2423,6 +2424,7 @@ def run_step(
             if priced is not None:
                 return priced
             resumed: list[str] = []
+            finished: list[dict[str, Any]] = []
             stages.enrol_boards(
                 run,
                 spine_id=state.spine_id or "",
@@ -2433,6 +2435,7 @@ def run_step(
                 episode=ep,
                 deadline_seconds=cfg.poll_boards_deadline_seconds,
                 on_resume=resumed.append,
+                on_terminal=finished.append,
             )
             spine = run.spine(state.spine_id or "")
             save_spine_snapshot(desk, ep, spine)
@@ -2458,6 +2461,7 @@ def run_step(
                 # The server already had them (409 boards_already_generated): nothing was drawn or charged.
                 drawn_earlier=bool(resumed),
             )
+            report += staging_notice_lines(finished[0] if finished else None)
             state.exposure_accept_dim = False
             state.phase = "wait_board"
             state.drawing_estimates.pop(f"boards-ep{ep:02d}", None)
