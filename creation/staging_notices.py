@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from creation.board_note import job_output_values
+
 HEADER = "The server changed who is in a shot:"
 
 
@@ -24,15 +26,8 @@ def staging_notice_lines(terminal: Any) -> list[str]:
         Empty when there are none; entries without a text message are skipped.
     """
 
-    if not isinstance(terminal, Mapping):
-        return []
-    for key in ("output", "result"):
-        holder = terminal.get(key)
-        found = holder.get("staging_notices") if isinstance(holder, Mapping) else None
-        if isinstance(found, list) and found:
-            break
-    else:
-        return []
+    values = job_output_values(terminal, "staging_notices")
+    found = next((value for value in values if isinstance(value, list) and value), [])
     messages = [
         entry["message"]
         for entry in found

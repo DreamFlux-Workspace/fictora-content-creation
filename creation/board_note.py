@@ -24,7 +24,7 @@ reads that; an older deploy that does not say is read as "drawn", as before.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -133,6 +133,28 @@ class RedrawNoteOutcome:
     updated_shot_plan_beat_ids: list[str] = field(default_factory=list)
 
 
+def job_output_values(terminal: Any, name: str) -> Iterator[Any]:
+    """What a finished job's JSON holds under ``name``: in its ``output``, then in its ``result``.
+
+    Parameters
+    ----------
+    terminal
+        The finished ``/v1/video-generations/{id}`` JSON.
+    name
+        The field to read.
+
+    Yields
+    ------
+    Any
+        Each value found; nothing when the JSON has neither.
+    """
+
+    for key in ("output", "result"):
+        holder = terminal.get(key) if isinstance(terminal, Mapping) else None
+        if isinstance(holder, Mapping) and name in holder:
+            yield holder[name]
+
+
 def redraw_note_outcome(terminal: Any) -> RedrawNoteOutcome | None:
     """Read the note's outcome off a completed redraw job.
 
@@ -149,11 +171,7 @@ def redraw_note_outcome(terminal: Any) -> RedrawNoteOutcome | None:
         its old behaviour (the board was drawn).
     """
 
-    if not isinstance(terminal, Mapping):
-        return None
-    for key in ("output", "result"):
-        holder = terminal.get(key)
-        found = holder.get("board_redraw_note") if isinstance(holder, Mapping) else None
+    for found in job_output_values(terminal, "board_redraw_note"):
         if isinstance(found, Mapping) and isinstance(found.get("drawn"), bool):
             break
     else:

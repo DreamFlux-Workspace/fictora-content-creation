@@ -715,6 +715,7 @@ def enrol_boards(
     drawn and refuse episode 2's enrol with 409 ``boards_already_generated``.
     A dropped connection after this episode's boards exist answers that same
     409: the boards already on the spine are kept and nothing is sent again.
+    ``on_terminal`` is called once with the completed job, and not when the boards were already there.
     """
 
     last_terminal: dict[str, Any] = {}
