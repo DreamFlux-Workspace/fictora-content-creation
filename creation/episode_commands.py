@@ -116,6 +116,7 @@ from creation.opening_action import (
     clean_opening_action,
 )
 from creation.harness.visual_first_ep1 import reuse_generation_body
+from creation.staging_notices import staging_notice_lines
 from creation.stylised_only import photoreal_look_warning
 from creation.left_out import left_out_lines
 from creation.look_gate import (
@@ -6250,6 +6251,7 @@ def run_redraw_board(
         report[:0] = outcome_lines(
             outcome, desk=str(desk), episode=episode, take_id=take_id
         )
+    report += staging_notice_lines(terminal)
     moved = row_change_lines(
         drawn_before, frames_by_set(spine, episode=episode).get(set_index, [])
     )

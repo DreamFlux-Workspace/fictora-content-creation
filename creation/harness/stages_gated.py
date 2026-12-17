@@ -704,6 +704,7 @@ def enrol_boards(
     max_attempts: int = 3,
     deadline_seconds: float = 7200.0,
     on_resume: Callable[[str], object] | None = None,
+    on_terminal: Callable[[dict[str, Any]], object] | None = None,
 ) -> dict[str, Any]:
     """Draw boards for episode ``episode`` and poll. Does not approve.
 
@@ -755,6 +756,8 @@ def enrol_boards(
         run.save(f"09_{tag}_boards_terminal{suffix}.json", terminal)
         last_terminal = terminal
         if terminal.get("status") == "completed":
+            if on_terminal is not None:
+                on_terminal(terminal)
             return run.spine(spine_id)
         if (
             _terminal_error_code(terminal) == "plan_media_spine_version_stale"
