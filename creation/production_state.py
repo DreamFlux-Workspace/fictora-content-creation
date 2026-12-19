@@ -39,6 +39,8 @@ class ProductionState:
     #: the server picks, and the lane it reports is recorded here for prices and labels
     #: (:meth:`remember_story_lane`).
     video_lane: str | None = None
+    #: ``model_overrides.video_quality`` sent on the same draft; never sent once the story exists.
+    video_quality: str | None = None
     episode_ordinal: int = 1
     band: str = "15s"
     spine_id: str | None = None
@@ -275,6 +277,8 @@ def save_production(desk: Path, state: ProductionState) -> None:
             del data[trial]
     if data.get("video_lane_label") is None:
         data.pop("video_lane_label", None)
+    if data.get("video_quality") is None:
+        data.pop("video_quality", None)
     path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
 
 
@@ -287,6 +291,7 @@ def ensure_production(
     video_lane: str | None = None,
     episode_ordinal: int = 1,
     band: str = "15s",
+    video_quality: str | None = None,
 ) -> ProductionState:
     """Create or update production binding on a desk."""
 
@@ -298,6 +303,7 @@ def ensure_production(
         state.preset_version = preset_version
         # ``None`` names no lane: the saved one (the server's report, or an operator pin) stays.
         state.video_lane = video_lane or state.video_lane
+        state.video_quality = video_quality or state.video_quality
         state.episode_ordinal = episode_ordinal
         state.band = band
         save_production(desk, state)
@@ -309,6 +315,7 @@ def ensure_production(
         preset_id=preset_id,
         preset_version=preset_version,
         video_lane=video_lane,
+        video_quality=video_quality,
         episode_ordinal=episode_ordinal,
         band=band,
     )
