@@ -46,6 +46,7 @@ from creation.orchestrate import (
     published_preset_lines,
     resolve_preset,
     resolve_video_lane,
+    resolve_video_quality,
     run_step,
     status_message,
 )
@@ -76,7 +77,6 @@ from creation.story_start import (
     start_replay,
 )
 from creation.stylised_only import NOTICE_KINDS
-from creation.video_model import TARGETS
 
 
 def _warn_if_no_local_ffmpeg() -> None:
@@ -103,7 +103,14 @@ def _print_started(desk: Path, prompt: str, state: ProductionState) -> None:
     print("Next: uv run fictora-produce step --desk", desk)
 
 
-_REPLAY_EXCLUSIVE = ("prompt", "spine_id", "preset_id", "band", "video_lane")
+_REPLAY_EXCLUSIVE = (
+    "prompt",
+    "spine_id",
+    "preset_id",
+    "band",
+    "video_lane",
+    "video_quality",
+)
 
 
 def _start_replay(args: argparse.Namespace) -> int:
@@ -257,6 +264,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="Video model for the story: any lane the server lists as available (checked before the "
         "desk is made). Default: none is sent, so the server picks the story's model; an attached "
         "story keeps its own.",
+    )
+    start.add_argument(
+        "--video-quality",
+        default=None,
+        help="Video quality for the story, with --video-lane (or the server's default lane): a quality "
+        "the server lists for that lane, such as full-1080p. Checked before the desk is made. "
+        "Default: none is sent, so the server picks. A server that offers no quality choice refuses it.",
     )
     add_production_config_args(start)
 
@@ -598,8 +612,11 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     video_model = sub.add_parser(
         "video-model",
-        help="Move a story that films on HappyWan to Wan 3.0, once. The server decides and keeps the answer: "
-        "new takes and episodes film on Wan 3.0, takes already made stay as they are. Free. Exit 0 = done; exit 2 = refused.",
+        help="Change the video model or video quality of a story. With no --to or --quality it lists what this "
+        "story can choose now, with the server's notes and prices. With one, the server first says what the change "
+        "means; if it has anything to tell you (a price, a warning) nothing changes until you run it again with --yes. "
+        "New takes and episodes use the new choice; takes already made stay as they are. Free. "
+        "Exit 0 = done or listed; exit 2 = refused or not changed.",
     )
     video_model.add_argument(
         "--desk",
@@ -607,7 +624,22 @@ def main(argv: Sequence[str] | None = None) -> int:
         required=True,
         help="The desk whose story moves. Its session must own the story (a desk made with start or bind).",
     )
-    video_model.add_argument("--to", required=True, choices=sorted(TARGETS))
+    video_model.add_argument(
+        "--to",
+        default=None,
+        help="The video model to move to: one the list shows (use its video_model name). "
+        "wan-3-0 still works on an older server.",
+    )
+    video_model.add_argument(
+        "--quality",
+        default=None,
+        help="The video quality to use, as the list shows it (for example standard or full_1080p).",
+    )
+    video_model.add_argument(
+        "--yes",
+        action="store_true",
+        help="Say yes to the notice or price the server shows before the change.",
+    )
 
     sub.add_parser(
         "setup-check",
@@ -671,7 +703,7 @@ def _run_command(args: argparse.Namespace) -> int:
     if args.command == "video-model":
         from creation.video_model import run_video_model
 
-        return run_video_model(args.desk, args.to)
+        return run_video_model(args.desk, args.to, quality=args.quality, yes=args.yes)
     if args.command == "music-switch":
         from creation.music_switch import run_music_switch
 
@@ -720,6 +752,12 @@ def _run_command(args: argparse.Namespace) -> int:
         if args.command == "start" and args.spine_id:
             from creation.attach_story import AttachRefused, attach_story
 
+            if args.video_quality:
+                print(
+                    "Stopped: --video-quality is for a new story; change an existing one with video-model.",
+                    file=sys.stderr,
+                )
+                return 2
             if args.prompt:
                 print(
                     "Stopped: --spine-id attaches an existing story; leave out --prompt.",
@@ -759,6 +797,7 @@ def _run_command(args: argparse.Namespace) -> int:
             # half-made desk that the next start refused (L-20260930-13).
             preset = resolve_preset(args.preset_id or DEFAULT_PRESET_ID)
             video_lane = resolve_video_lane(args.video_lane) or DEFAULT_VIDEO_LANE
+            video_quality = resolve_video_quality(args.video_quality, args.video_lane)
             desk, state = start_new_desk(
                 args.parent,
                 args.series,
@@ -768,6 +807,7 @@ def _run_command(args: argparse.Namespace) -> int:
                     band=args.band,
                     video_lane=video_lane,
                     config=config,
+                    video_quality=video_quality,
                 ),
                 episodes=args.episodes,
                 prompt_arg=args.prompt,

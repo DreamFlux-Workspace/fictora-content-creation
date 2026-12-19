@@ -58,6 +58,7 @@ class StoryInputs:
     band: str
     video_lane: str | None
     config: ProductionConfig
+    video_quality: str | None = None
 
 
 @dataclass(frozen=True)
@@ -119,6 +120,7 @@ def start_new_desk(
             preset_id=inputs.preset[0],
             video_lane=inputs.video_lane,
             preset=inputs.preset,
+            video_quality=inputs.video_quality,
         )
     except (RuntimeError, ValueError, OSError):
         print(_recovery(desk, inputs, prompt_arg, just_made=True), file=sys.stderr)

@@ -49,7 +49,7 @@ uv run fictora-produce start \
   --caption-style house
 ```
 
-Leave out `--video-lane` and the server picks the video model (Wan today). Pass `--video-lane minimax-h3` only to film the show on H3 on purpose: a show keeps its model once its first take is filmed, so changing later means a new show.
+Leave out `--video-lane` and the server picks the video model (Wan today). Pass `--video-lane minimax-h3` only to film the show on H3 on purpose: a show keeps its model once its first take is filmed, so changing later means a new show. Add `--video-quality QUALITY` (for example `full_1080p`) to pick a video quality for the new show; the kit checks it against what the server lists for that model and stops before anything is made if it isn't offered (a server that offers no quality choice yet says so). To change the model or quality of a show that already exists, use `video-model` (see docs/content-ops/README.md).
 
 There is no cut tempo, pace or music blend choice: the server decides camera and pace, and uses the genre's default music blend (founder, 24 Oct 2026).
 

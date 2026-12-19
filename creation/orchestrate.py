@@ -456,6 +456,66 @@ def resolve_video_lane(
     return lane_id
 
 
+def _quality_ids(row: dict[str, Any]) -> list[str] | None:
+    listed = row.get("qualities")
+    if not isinstance(listed, list):
+        return None
+    return [
+        str(q.get("id") if isinstance(q, dict) else q)
+        for q in listed
+        if (q.get("id") if isinstance(q, dict) else q)
+    ]
+
+
+def video_quality_refusal(
+    quality: str, lane_id: str | None, rows: list[dict[str, Any]] | None
+) -> str | None:
+    """Why the server's lane list does not offer ``quality`` on the lane; ``None`` when it does.
+
+    With no ``lane_id`` the lane the server marks ``default`` is meant. An older server (no list, or a
+    list that names no qualities) cannot take a quality, so it is refused here in plain words.
+    """
+
+    if rows is None or not any(_quality_ids(row) is not None for row in rows):
+        return "this server doesn't offer a video quality choice yet. Nothing was sent."
+    row = next(
+        (
+            r
+            for r in rows
+            if (r.get("lane_id") == lane_id if lane_id else r.get("default") is True)
+        ),
+        None,
+    )
+    ids = _quality_ids(row) if row else None
+    if not ids:
+        which = f"video lane {lane_id!r}" if lane_id else "the server's default lane"
+        return f"{which} has no video quality choice on this server. Nothing was sent."
+    if quality in ids:
+        return None
+    return f"video quality {quality!r} is not offered on {lane_id or 'the default lane'}. Qualities you can use: {', '.join(ids)}."
+
+
+def resolve_video_quality(
+    quality: str | None, lane_id: str | None, session_id: str | None = None
+) -> str | None:
+    """Check ``--video-quality`` against the server's lane list before anything is made.
+
+    ``None`` (no flag) is returned as is, without asking the server.
+
+    Raises
+    ------
+    RuntimeError
+        When the lane does not list that quality.
+    """
+
+    if not quality:
+        return None
+    refusal = video_quality_refusal(quality, lane_id, fetch_video_lanes(session_id))
+    if refusal:
+        raise RuntimeError(refusal)
+    return quality
+
+
 def save_spine_snapshot(desk: Path, episode: int, spine: dict[str, Any]) -> Path:
     """Save the spine as the desk's current story (``api/spine.json``) and the episode's (``epNN/api/spine.json``).
 
@@ -1002,6 +1062,7 @@ def bind_desk(
     video_lane: str | None = None,
     episode_ordinal: int = 1,
     preset: tuple[str, str] | None = None,
+    video_quality: str | None = None,
 ) -> ProductionState:
     """Attach API orchestration to an existing series desk.
 
@@ -1015,6 +1076,8 @@ def bind_desk(
         Operator's ``--preset-id``; checked against the published catalog.
     video_lane
         Video lane pinned on the draft; ``None`` sends none (the server picks the story's lane).
+    video_quality
+        Video quality pinned on the same draft; ``None`` sends none.
     episode_ordinal
         Episode the binding is for.
     preset
@@ -1039,6 +1102,7 @@ def bind_desk(
         preset_id=pid,
         preset_version=version,
         video_lane=video_lane,
+        video_quality=video_quality,
         episode_ordinal=episode_ordinal,
         band=series.band,
     )
@@ -1995,6 +2059,7 @@ def run_step(
                     preset_version=state.preset_version,
                     band=state.band,
                     video_lane=state.video_lane,
+                    video_quality=state.video_quality,
                     spoken_language=cfg.spoken_language,
                     locale=cfg.locale,
                     delivery_format=cfg.delivery_format,
