@@ -290,6 +290,7 @@ def read_replay_source(
             preset=preset,
             band=band if band in BANDS else state.band,
             video_lane=str(spine.get("video_lane") or "") or state.video_lane,
+            video_quality=str(spine.get("video_quality") or "") or None,
             config=config,
         ),
         prompt_from=prompt_from,
@@ -314,6 +315,7 @@ def replay_lines(source: ReplaySource, flags: HarnessFlags | None) -> list[str]:
         f"Brief: {source.prompt_from}, {len(inputs.prompt.split())} words.",
         f"Art style {inputs.preset[0]} version {inputs.preset[1]}; band {inputs.band}; "
         f"video lane {inputs.video_lane or 'the server default'}; "
+        f"{f'video quality {inputs.video_quality}; ' if inputs.video_quality else ''}"
         f"language {config.spoken_language or 'English'}; format {config.delivery_format or 'portrait'}.",
         f"Harness flags: {harness_flags_text(flags) if flags else 'none (the server defaults)'}.",
     ]

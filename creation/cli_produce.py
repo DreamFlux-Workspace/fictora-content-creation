@@ -269,7 +269,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--video-quality",
         default=None,
         help="Video quality for the story, with --video-lane (or the server's default lane): a quality "
-        "the server lists for that lane, such as full-1080p. Checked before the desk is made. "
+        "the server lists for that lane, such as full_1080p. Checked before the desk is made. "
         "Default: none is sent, so the server picks. A server that offers no quality choice refuses it.",
     )
     add_production_config_args(start)

@@ -209,9 +209,9 @@ def run_video_model(
         status, preview = session.post_optional(path, {**change, "preview": True})
         if status >= 300 or not isinstance(preview, Mapping):
             return _refusal(status, preview, err)
-        lines = [str(n) for n in preview.get("notice") or []] + [
-            n for n in notes if n not in (preview.get("notice") or [])
-        ]
+        notice = preview.get("notice")
+        said = [str(n) for n in notice] if isinstance(notice, list) else []
+        lines = said + [n for n in notes if n not in said]
         if lines and not yes:
             print("\n".join(lines), file=out)
             print(
