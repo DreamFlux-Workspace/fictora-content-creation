@@ -52,6 +52,14 @@ def _price(item: Mapping[str, Any]) -> str:
     return str(item.get("price_note") or "").strip()
 
 
+def _films_at(
+    offer: Mapping[str, Any], model: Mapping[str, Any], quality: Mapping[str, Any]
+) -> bool:
+    return bool(model.get("current")) and _same(
+        quality.get("id"), offer.get("video_quality")
+    )
+
+
 def _model_lines(offer: Mapping[str, Any]) -> list[str]:
     lines = [str(offer.get("title") or "Video model")]
     models = [m for m in offer.get("models") or [] if isinstance(m, Mapping)]
@@ -64,8 +72,9 @@ def _model_lines(offer: Mapping[str, Any]) -> list[str]:
         if _price(model):
             lines.append(f"    {_price(model)}")
         for quality in _qualities(model):
+            now = " (current)" if _films_at(offer, model, quality) else ""
             lines.append(
-                f"    quality {quality.get('id')}: {quality.get('label') or ''}"
+                f"    quality {quality.get('id')}{now}: {quality.get('label') or ''}"
                 + (f" - {quality['note']}" if quality.get("note") else "")
                 + (f" ({_price(quality)})" if _price(quality) else "")
             )
@@ -119,7 +128,7 @@ def _pick(
                 f"video quality {quality!r} is not offered on {which}. Qualities you can use: {names}.",
             )
         body["video_quality"] = found["id"]
-        if _price(found):
+        if _price(found) and not _films_at(offer, chosen or {}, found):
             notes.append(_price(found))
     return body, notes, ""
 

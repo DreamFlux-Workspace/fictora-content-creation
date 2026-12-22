@@ -30,7 +30,7 @@ OFFER = {
                     "id": "full_1080p",
                     "label": "Full 1080p",
                     "note": "Sharper.",
-                    "price_note": "Uses about 4 times as many credits as Standard.",
+                    "price_note": "Uses about 4 times the credits of Standard",
                 },
             ],
         },
@@ -49,6 +49,42 @@ OFFER = {
             "label": "Wan 3.0",
             "current": False,
             "qualities": [],
+        },
+    ],
+}
+FULL_HD = {
+    "id": "full_1080p",
+    "label": "Full 1080p",
+    "note": "Filmed at 1080p from the start, for the sharpest faces and details.",
+    "price_note": "Uses about 4 times the credits of Standard",
+}
+STANDARD = {
+    "id": "standard",
+    "label": "Standard",
+    "note": "Filmed smaller, then sharpened to 1080p.",
+}
+KLING_OFFER = {
+    "video_lane": "kling-4.5",
+    "video_quality": "full_1080p",
+    "title": "Video model",
+    "quality_title": "Video quality",
+    "applies_note": "Applies to episodes you haven't filmed yet.",
+    "models": [
+        {
+            "video_model": "happywan",
+            "lane_id": "happywan",
+            "label": "HappyWan",
+            "note": "Films with its own voices and music.",
+            "current": False,
+            "qualities": [STANDARD, FULL_HD],
+        },
+        {
+            "video_model": "kling_4_5",
+            "lane_id": "kling-4.5",
+            "label": "Kling 4.5",
+            "note": "Films each take from its own drawn pictures, and keeps your characters' saved voices.",
+            "current": True,
+            "qualities": [STANDARD, FULL_HD],
         },
     ],
 }
@@ -263,7 +299,7 @@ def test_a_quality_alone_is_checked_against_the_current_model_and_sent_as_listed
     )
     code, out, err, _ = _run(desk, session, None, quality="full-1080p")
     assert code == 2
-    assert "Uses about 4 times as many credits as Standard." in out
+    assert "Uses about 4 times the credits of Standard" in out
     assert session.calls == [
         (VM_PATH, {"video_quality": "full_1080p", "preview": True})
     ]
@@ -330,3 +366,29 @@ def test_a_404_that_names_a_missing_story_is_not_mistaken_for_an_older_server(
     body = {"error": {"code": "story_not_found", "message": "Not yours"}}
     code, _, err, _ = _run(desk, FakeSession(offer=(404, body)), None)
     assert code == 2 and err.endswith(NOT_OWNER_HINT + "\n")
+
+
+def test_the_list_marks_the_quality_the_current_model_films_at(desk: Path) -> None:
+    code, out, _, _ = _run(desk, FakeSession(offer=(200, KLING_OFFER)), None)
+    assert code == 0
+    assert (
+        "  kling_4_5 (current): Kling 4.5 - Films each take from its own drawn pictures, "
+        "and keeps your characters' saved voices.\n"
+        "    quality standard: Standard - Filmed smaller, then sharpened to 1080p.\n"
+        "    quality full_1080p (current): Full 1080p - Filmed at 1080p from the start, "
+        "for the sharpest faces and details. (Uses about 4 times the credits of Standard)\n"
+    ) in out
+    assert "quality full_1080p (current)" not in out.split("kling_4_5")[0]
+
+
+def test_asking_for_the_quality_the_story_already_films_at_needs_no_yes(
+    desk: Path,
+) -> None:
+    session = FakeSession(
+        200,
+        {"video_lane": "kling-4.5", "video_quality": "full_1080p", "toast": "Same."},
+        offer=(200, KLING_OFFER),
+    )
+    code, _, err, _ = _run(desk, session, None, quality="full_1080p")
+    assert (code, err) == (0, "")
+    assert session.calls[-1] == (VM_PATH, {"video_quality": "full_1080p"})
