@@ -1440,15 +1440,22 @@ def board_report(
         }
     except SystemExit as exc:
         run.emit("board_exposure_unavailable", detail=str(exc)[:300])
+    priced = _server_episode_price(run, state, episode)
+    if priced is not None:
+        state.remember_server_lane(priced.lane, label=priced.label)
     cast_count = len(drawn_cast_rows(spine))
     lane = lane_endpoint(state.video_lane, server=state.server_lane())
     references = reference_images_ceiling(cast_count, lane[0] if lane else "")
-    take_price = lane_take_usd(
-        state.video_lane,
-        clip_seconds,
-        on=fal_billing_day(),
-        reference_images=references,
-        server=state.server_lane(),
+    take_price = (
+        priced.take_usd
+        if priced is not None
+        else lane_take_usd(
+            state.video_lane,
+            clip_seconds,
+            on=fal_billing_day(),
+            reference_images=references,
+            server=state.server_lane(),
+        )
     )
     lines: list[str] = []
     for index, path in made:
@@ -1498,7 +1505,9 @@ def board_report(
             else "."
         )
     )
-    if take_price is None:
+    if priced is not None:
+        lines.append(f"Filming episode {episode} on the server's price: {priced.line}.")
+    elif take_price is None:
         label = lane_name(state)
         lines.append(
             f"{label}: the server prices the take at the estimate step."
@@ -1516,6 +1525,39 @@ def board_report(
             f"A take will cost about ${take_price:.2f} on {rate} ({clip_seconds} s, {what_goes})."
         )
     return lines
+
+
+@dataclass(frozen=True)
+class _ServerEpisodePrice:
+    line: str
+    take_usd: float
+    lane: tuple[str, str] | None
+    label: str | None
+
+
+def _server_episode_price(
+    run: DramaApiRunSession, state: ProductionState, episode: int
+) -> _ServerEpisodePrice | None:
+    try:
+        estimate = stages.estimate_batch(
+            run, spine_id=state.spine_id or "", episode=episode
+        )
+    except (SystemExit, httpx.HTTPError) as exc:
+        run.emit("board_take_price_unavailable", detail=str(exc)[:300])
+        return None
+    line = server_take_line(estimate)
+    cost = estimate.get("cost_estimate")
+    if estimate.get("estimate_skipped") or line is None or not isinstance(cost, dict):
+        return None
+    video_usd, takes = cost.get("video_usd"), cost.get("takes")
+    if video_usd is None or not isinstance(takes, int) or takes < 1:
+        return None
+    return _ServerEpisodePrice(
+        line=line,
+        take_usd=float(video_usd) / takes,
+        lane=server_lane(estimate),
+        label=server_lane_label(estimate),
+    )
 
 
 def step_retry_unit(episode: int, phase: str) -> str:
