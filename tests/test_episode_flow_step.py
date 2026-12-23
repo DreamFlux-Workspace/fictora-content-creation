@@ -250,6 +250,43 @@ def test_boards_quote_r2v_with_its_references_once_the_server_has_named_r2v(
     ].estimate_usd == pytest.approx(1.20)
 
 
+def test_boards_of_an_episode_moved_to_another_model_quote_the_servers_model(
+    desk: Path, api: FakeApi
+) -> None:
+    _add_episode_two(desk, api)
+    set_phase(
+        desk,
+        "ready_boards_enrol",
+        video_endpoint_id="fal-ai/happywan/image-to-video",
+        video_resolution="480P",
+        drawing_estimates=SHOWN_PRICES,
+    )
+    api.routes[("POST", "/v1/spines/sp1/boards/enrol")] = {"job_id": "job_boards_1"}
+    api.jobs["job_boards_1"] = {"status": "completed"}
+    api.routes[("GET", "/v1/spines/sp1/episodes/2/boards/exposure")] = {"boards": []}
+    api.routes[("POST", "/v1/spines/sp1/batches/estimate")] = {
+        "cost_estimate": {
+            "video_endpoint_id": "kling/v4.5-preview/image-to-video",
+            "video_resolution": "1080P",
+            "takes": 2,
+            "video_usd": "1.47",
+            "lane_label": "Kling 4.5",
+            "take_line": "Kling 4.5 1080P at $0.049/s: 2 takes, 30 s, $1.47",
+        }
+    }
+
+    result = orchestrate.run_step(desk, confirm_spend=True)
+
+    assert (
+        "Filming episode 2 on the server's price: Kling 4.5 1080P at $0.049/s: 2 takes, 30 s, $1.47."
+        in result.message
+    )
+    assert episode_by_ordinal(load_series(desk), 2).takes[
+        0
+    ].estimate_usd == pytest.approx(1.47 / 2)
+    assert load_production(desk).video_lane_label == "Kling 4.5"
+
+
 def test_a_dim_board_approves_without_accept_dim(desk: Path, api: FakeApi) -> None:
     _add_episode_two(desk, api)
     board = desk / "ep02" / "boards" / "board-ep02-t1-v1.png"

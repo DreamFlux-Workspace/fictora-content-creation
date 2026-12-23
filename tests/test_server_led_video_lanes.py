@@ -352,3 +352,70 @@ def test_status_still_prints_when_the_server_cannot_be_reached(
         in capsys.readouterr().err
     )
     assert load_production(tmp_path).video_lane == "wan-3.0"
+
+
+QUALITY_LANES = [
+    {
+        "lane_id": "happywan",
+        "servable": True,
+        "default": True,
+        "qualities": [{"id": "standard"}, {"id": "full_1080p"}],
+    },
+    {"lane_id": "wan-3.0", "servable": True, "qualities": []},
+]
+
+
+def test_a_quality_the_lane_lists_is_accepted() -> None:
+    from creation.orchestrate import video_quality_refusal
+
+    assert video_quality_refusal("full_1080p", "happywan", QUALITY_LANES) is None
+    assert video_quality_refusal("standard", None, QUALITY_LANES) is None
+
+
+def test_a_quality_the_lane_does_not_list_is_refused_with_the_ones_it_does() -> None:
+    from creation.orchestrate import video_quality_refusal
+
+    text = video_quality_refusal("ultra", "happywan", QUALITY_LANES) or ""
+    assert "standard, full_1080p" in text
+    assert "no video quality choice" in (
+        video_quality_refusal("standard", "wan-3.0", QUALITY_LANES) or ""
+    )
+
+
+def test_a_server_that_lists_no_qualities_refuses_a_quality_plainly() -> None:
+    from creation.orchestrate import video_quality_refusal
+
+    assert "doesn't offer" in (video_quality_refusal("standard", None, None) or "")
+    assert "doesn't offer" in (
+        video_quality_refusal("standard", "happywan", LANES) or ""
+    )
+
+
+def test_the_quality_travels_on_the_draft_beside_the_lane() -> None:
+    from creation.harness.stages_gated import draft_request_body
+
+    body = draft_request_body(
+        prompt="p",
+        preset_id="x",
+        preset_version="1",
+        video_lane="happywan",
+        video_quality="full_1080p",
+    )
+    assert body["model_overrides"] == {
+        "video": "happywan",
+        "video_quality": "full_1080p",
+    }
+    plain = draft_request_body(prompt="p", preset_id="x", preset_version="1")
+    assert "model_overrides" not in plain
+
+
+def test_resolve_video_quality_refuses_before_anything_is_made(
+    monkeypatch: Any,
+) -> None:
+    from creation import orchestrate
+
+    monkeypatch.setattr(orchestrate, "fetch_video_lanes", lambda _s=None: QUALITY_LANES)
+    assert orchestrate.resolve_video_quality(None, "happywan") is None
+    assert orchestrate.resolve_video_quality("standard", "happywan") == "standard"
+    with pytest.raises(RuntimeError, match="not offered"):
+        orchestrate.resolve_video_quality("ultra", "happywan")

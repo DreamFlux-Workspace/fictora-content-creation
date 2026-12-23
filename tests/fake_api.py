@@ -156,6 +156,11 @@ def capabilities_doc(**edit_limits: Any) -> dict[str, Any]:
     return doc
 
 
+ESTIMATE_REFUSED = SystemExit(
+    "HTTP 400 POST /v1/spines/sp1/batches/estimate: invalid_episode_selection"
+)
+
+
 class FakeApi:
     """Records every call; answers from ``routes`` (``(METHOD, path)`` -> payload or callable)."""
 
@@ -167,7 +172,8 @@ class FakeApi:
         self.spine_doc = spine if spine is not None else spine_fixture()
         self.calls: list[tuple[str, str, dict[str, Any] | None, str | None]] = []
         self.routes: dict[tuple[str, str], Any] = {
-            ("GET", "/v1/capabilities"): capabilities_doc()
+            ("GET", "/v1/capabilities"): capabilities_doc(),
+            ("POST", "/v1/spines/sp1/batches/estimate"): ESTIMATE_REFUSED,
         }
         self.jobs: dict[str, dict[str, Any]] = {}
         self.polled: list[tuple[str, bool]] = []

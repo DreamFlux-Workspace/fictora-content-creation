@@ -87,6 +87,7 @@ def draft_request_body(
     delivery_format: str | None = None,
     opening_action: str | None = None,
     harness_flags: Mapping[str, bool] | None = None,
+    video_quality: str | None = None,
 ) -> dict[str, Any]:
     """Build the ``POST /v1/prompt-video-authoring-drafts`` body: episode 1 alone, arc at episode 2.
 
@@ -100,6 +101,8 @@ def draft_request_body(
         Season duration band.
     video_lane
         ``model_overrides.video``; pinned on the draft because row boards are decided at admission.
+    video_quality
+        ``model_overrides.video_quality`` (a value the server lists for the lane); ``None`` sends nothing.
     spoken_language
         Language the cast speaks when not English (``ja``, ``ko`` or the contract tag).
     locale
@@ -131,6 +134,8 @@ def draft_request_body(
     }
     if video_lane:
         body["model_overrides"] = {"video": video_lane}
+    if video_quality:
+        body.setdefault("model_overrides", {})["video_quality"] = video_quality
     if spoken_language:
         body["spoken_language"] = spoken_language_tag(spoken_language)
     if delivery_format in ("letterbox", "landscape"):
@@ -156,6 +161,7 @@ def start_draft(
     delivery_format: str | None = None,
     opening_action: str | None = None,
     harness_flags: Mapping[str, bool] | None = None,
+    video_quality: str | None = None,
     deadline_seconds: float = 1800.0,
     accept_notices: Sequence[str] = (),
     desk: str = "<desk>",
@@ -248,6 +254,7 @@ def start_draft(
         delivery_format=delivery_format,
         opening_action=opening_action,
         harness_flags=harness_flags,
+        video_quality=video_quality,
     )
     if harness_flags:
         print(

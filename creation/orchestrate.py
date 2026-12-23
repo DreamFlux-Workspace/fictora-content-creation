@@ -456,6 +456,66 @@ def resolve_video_lane(
     return lane_id
 
 
+def _quality_ids(row: dict[str, Any]) -> list[str] | None:
+    listed = row.get("qualities")
+    if not isinstance(listed, list):
+        return None
+    return [
+        str(q.get("id") if isinstance(q, dict) else q)
+        for q in listed
+        if (q.get("id") if isinstance(q, dict) else q)
+    ]
+
+
+def video_quality_refusal(
+    quality: str, lane_id: str | None, rows: list[dict[str, Any]] | None
+) -> str | None:
+    """Why the server's lane list does not offer ``quality`` on the lane; ``None`` when it does.
+
+    With no ``lane_id`` the lane the server marks ``default`` is meant. An older server (no list, or a
+    list that names no qualities) cannot take a quality, so it is refused here in plain words.
+    """
+
+    if rows is None or not any(_quality_ids(row) is not None for row in rows):
+        return "this server doesn't offer a video quality choice yet. Nothing was sent."
+    row = next(
+        (
+            r
+            for r in rows
+            if (r.get("lane_id") == lane_id if lane_id else r.get("default") is True)
+        ),
+        None,
+    )
+    ids = _quality_ids(row) if row else None
+    if not ids:
+        which = f"video lane {lane_id!r}" if lane_id else "the server's default lane"
+        return f"{which} has no video quality choice on this server. Nothing was sent."
+    if quality in ids:
+        return None
+    return f"video quality {quality!r} is not offered on {lane_id or 'the default lane'}. Qualities you can use: {', '.join(ids)}."
+
+
+def resolve_video_quality(
+    quality: str | None, lane_id: str | None, session_id: str | None = None
+) -> str | None:
+    """Check ``--video-quality`` against the server's lane list before anything is made.
+
+    ``None`` (no flag) is returned as is, without asking the server.
+
+    Raises
+    ------
+    RuntimeError
+        When the lane does not list that quality.
+    """
+
+    if not quality:
+        return None
+    refusal = video_quality_refusal(quality, lane_id, fetch_video_lanes(session_id))
+    if refusal:
+        raise RuntimeError(refusal)
+    return quality
+
+
 def save_spine_snapshot(desk: Path, episode: int, spine: dict[str, Any]) -> Path:
     """Save the spine as the desk's current story (``api/spine.json``) and the episode's (``epNN/api/spine.json``).
 
@@ -1002,6 +1062,7 @@ def bind_desk(
     video_lane: str | None = None,
     episode_ordinal: int = 1,
     preset: tuple[str, str] | None = None,
+    video_quality: str | None = None,
 ) -> ProductionState:
     """Attach API orchestration to an existing series desk.
 
@@ -1015,6 +1076,8 @@ def bind_desk(
         Operator's ``--preset-id``; checked against the published catalog.
     video_lane
         Video lane pinned on the draft; ``None`` sends none (the server picks the story's lane).
+    video_quality
+        Video quality pinned on the same draft; ``None`` sends none.
     episode_ordinal
         Episode the binding is for.
     preset
@@ -1039,6 +1102,7 @@ def bind_desk(
         preset_id=pid,
         preset_version=version,
         video_lane=video_lane,
+        video_quality=video_quality,
         episode_ordinal=episode_ordinal,
         band=series.band,
     )
@@ -1376,15 +1440,22 @@ def board_report(
         }
     except SystemExit as exc:
         run.emit("board_exposure_unavailable", detail=str(exc)[:300])
+    priced = _server_episode_price(run, state, episode)
+    if priced is not None:
+        state.remember_server_lane(priced.lane, label=priced.label)
     cast_count = len(drawn_cast_rows(spine))
     lane = lane_endpoint(state.video_lane, server=state.server_lane())
     references = reference_images_ceiling(cast_count, lane[0] if lane else "")
-    take_price = lane_take_usd(
-        state.video_lane,
-        clip_seconds,
-        on=fal_billing_day(),
-        reference_images=references,
-        server=state.server_lane(),
+    take_price = (
+        priced.take_usd
+        if priced is not None
+        else lane_take_usd(
+            state.video_lane,
+            clip_seconds,
+            on=fal_billing_day(),
+            reference_images=references,
+            server=state.server_lane(),
+        )
     )
     lines: list[str] = []
     for index, path in made:
@@ -1434,7 +1505,9 @@ def board_report(
             else "."
         )
     )
-    if take_price is None:
+    if priced is not None:
+        lines.append(f"Filming episode {episode} on the server's price: {priced.line}.")
+    elif take_price is None:
         label = lane_name(state)
         lines.append(
             f"{label}: the server prices the take at the estimate step."
@@ -1452,6 +1525,39 @@ def board_report(
             f"A take will cost about ${take_price:.2f} on {rate} ({clip_seconds} s, {what_goes})."
         )
     return lines
+
+
+@dataclass(frozen=True)
+class _ServerEpisodePrice:
+    line: str
+    take_usd: float
+    lane: tuple[str, str] | None
+    label: str | None
+
+
+def _server_episode_price(
+    run: DramaApiRunSession, state: ProductionState, episode: int
+) -> _ServerEpisodePrice | None:
+    try:
+        estimate = stages.estimate_batch(
+            run, spine_id=state.spine_id or "", episode=episode
+        )
+    except (SystemExit, httpx.HTTPError) as exc:
+        run.emit("board_take_price_unavailable", detail=str(exc)[:300])
+        return None
+    line = server_take_line(estimate)
+    cost = estimate.get("cost_estimate")
+    if estimate.get("estimate_skipped") or line is None or not isinstance(cost, dict):
+        return None
+    video_usd, takes = cost.get("video_usd"), cost.get("takes")
+    if video_usd is None or not isinstance(takes, int) or takes < 1:
+        return None
+    return _ServerEpisodePrice(
+        line=line,
+        take_usd=float(video_usd) / takes,
+        lane=server_lane(estimate),
+        label=server_lane_label(estimate),
+    )
 
 
 def step_retry_unit(episode: int, phase: str) -> str:
@@ -1995,6 +2101,7 @@ def run_step(
                     preset_version=state.preset_version,
                     band=state.band,
                     video_lane=state.video_lane,
+                    video_quality=state.video_quality,
                     spoken_language=cfg.spoken_language,
                     locale=cfg.locale,
                     delivery_format=cfg.delivery_format,

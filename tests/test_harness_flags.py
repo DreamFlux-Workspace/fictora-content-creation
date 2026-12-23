@@ -261,6 +261,19 @@ def test_a_replay_reads_the_old_story_s_inputs_from_its_spine(old_desk: Path) ->
     assert seen == [load_production(old_desk).session_id] * 2
 
 
+@pytest.mark.parametrize("chosen", ["full_1080p", None])
+def test_a_replay_films_at_the_old_story_s_quality_and_says_so(
+    old_desk: Path, chosen: str | None
+) -> None:
+    reader = _Reader({**OLD_STORY, **({"video_quality": chosen} if chosen else {})})
+    source = story_start.read_replay_source(
+        str(old_desk), parent=old_desk.parent, opener=_opener(reader, [])
+    )
+    assert source.inputs.video_quality == chosen
+    said = "\n".join(story_start.replay_lines(source, None))
+    assert ("video quality full_1080p" in said) is bool(chosen)
+
+
 def test_a_replay_falls_back_to_the_local_brief(old_desk: Path) -> None:
     bare = {k: v for k, v in OLD_STORY.items() if not k.startswith("scene_prompt")}
     source = story_start.read_replay_source(
