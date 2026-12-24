@@ -187,12 +187,77 @@ def test_the_same_line_after_a_failed_send_keeps_its_key_and_note(
     assert first == second
 
 
-def test_episode_one_is_refused_before_anything_is_sent(
+def _script_shown(desk: Path) -> None:
+    state = load_production(desk)
+    state.phase = "wait_script"
+    save_production(desk, state)
+
+
+def test_episode_one_is_rewritten_while_it_is_a_draft(desk: Path, api: FakeApi) -> None:
+    _script_shown(desk)
+    episode_id = api.spine_doc["episode_summaries"][0]["episode_id"]
+    notes = f"/v1/spines/sp1/episodes/{episode_id}/notes"
+    rewrite = "/v1/spines/sp1/pilot-episodes/1/rewrite"
+
+    def add(_method: str, _path: str, body: dict[str, Any] | None) -> dict[str, Any]:
+        assert body is not None
+        api.spine_doc["spine_version"] = "v6"
+        api.spine_doc["episode_summaries"][0]["creator_notes"] = [
+            {"note_id": "note_1", "text": body["text"]}
+        ]
+        return copy.deepcopy(api.spine_doc)
+
+    api.routes[("POST", notes)] = add
+    api.routes[("POST", rewrite)] = lambda *_: {
+        "request_id": "r1",
+        "spine_id": "sp1",
+        "episode_ordinal": 1,
+        "rewrite_job_id": "job_rw_1",
+        "status": "queued",
+    }
+    api.jobs["job_rw_1"] = {"status": "completed"}
+
+    ec.run_rewrite(desk, episode=1, line="Make it rain.", out=io.StringIO())
+
+    assert api.posted(notes) == [{"spine_version": "v5", "text": "Make it rain."}]
+    assert api.posted(rewrite) == [{"spine_version": "v6"}]
+    assert api.polled == [("job_rw_1", False)]
+
+
+def test_episode_one_is_not_rewritten_while_its_draft_is_still_running(
     desk: Path, api: FakeApi
 ) -> None:
-    with pytest.raises(ec.CommandStopped, match="episode 1 is written by the draft"):
+    state = load_production(desk)
+    state.phase = "wait_plates"
+    save_production(desk, state)
+
+    with pytest.raises(ec.CommandStopped, match="draft of episode 1 is still running"):
         ec.run_rewrite(desk, episode=1, line="Make it rain.", out=io.StringIO())
-    assert api.calls == []
+    assert [c for c in api.calls if c[0] != "GET"] == []
+
+
+def test_an_approved_episode_one_is_refused_and_points_to_edit(
+    desk: Path, api: FakeApi
+) -> None:
+    _script_shown(desk)
+    api.spine_doc["episode_summaries"][0]["authoring_state"] = "approved"
+
+    with pytest.raises(
+        ec.CommandStopped, match=r"approved.*`edit --episode 1` / `line`"
+    ):
+        ec.run_rewrite(desk, episode=1, line="Make it rain.", out=io.StringIO())
+    assert [c for c in api.calls if c[0] != "GET"] == []
+
+
+def test_an_episode_one_not_written_yet_points_to_the_draft(
+    desk: Path, api: FakeApi
+) -> None:
+    _script_shown(desk)
+    api.spine_doc["episode_summaries"][0]["authoring_state"] = "summary_only"
+
+    with pytest.raises(ec.CommandStopped, match=r"the draft \(`step`\)"):
+        ec.run_rewrite(desk, episode=1, line="Make it rain.", out=io.StringIO())
+    assert [c for c in api.calls if c[0] != "GET"] == []
 
 
 def test_an_approved_episode_is_refused_and_points_to_edit(
