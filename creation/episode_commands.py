@@ -1576,6 +1576,10 @@ def run_rewrite(
         unit = f"rewrite-ep{episode:02d}"
         notes_path = f"/v1/spines/{spine_id}/episodes/{episode_id}/notes"
         recorded = state.rewrite_notes.get(episode_id) or {}
+        pending = state.pending.get(unit)
+        if pending and not pending.get("job_id") and recorded.get("text") != text:
+            _forget_unit(desk, unit)
+            state = load_production(desk)
         if unit in state.pending:
             # The last run's steer is already on the server and pinned in its job: resume, add nothing.
             if recorded.get("text") and recorded.get("text") != text:
@@ -6290,7 +6294,7 @@ def run_redraw_board(
 
 
 def _forget_unit(desk: Path, unit: str) -> None:
-    """Drop a unit's recorded key after the server refused its body, so the next POST gets a fresh key."""
+    """Drop a unit's recorded key, so the next POST gets a fresh one."""
 
     state = load_production(desk)
     state.pending.pop(unit, None)

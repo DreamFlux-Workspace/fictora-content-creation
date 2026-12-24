@@ -12,6 +12,7 @@ import pytest
 
 from creation import episode_commands as ec
 from creation.cli_produce import main as produce_main
+from creation.harness.http_util import ApiRefused
 from creation.production_state import load_production, save_production
 from fake_api import FakeApi, capabilities_doc
 
@@ -141,6 +142,49 @@ def test_an_interrupted_rewrite_picks_up_its_job_and_adds_no_second_note(
 
     assert api.posted(NOTES) == [] and api.posted(REWRITE) == []
     assert api.polled == [("job_rw_1", False)]
+
+
+def _refuse_with_500(_method: str, _path: str, _body: dict[str, Any] | None) -> Any:
+    raise ApiRefused("HTTP 500 internal_error", status=500, body={})
+
+
+def _rewrite_keys(api: FakeApi) -> list[str]:
+    return [str(k) for m, p, _, k in api.calls if m == "POST" and p == REWRITE]
+
+
+def test_a_new_line_after_a_failed_send_replaces_the_direction_under_a_fresh_key(
+    desk: Path, api: FakeApi, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _serve_notes(api)
+    api.routes[("POST", REWRITE)] = _refuse_with_500
+    with pytest.raises(ApiRefused):
+        ec.run_rewrite(desk, episode=2, line="Ren swaps the sugar.", out=io.StringIO())
+    _rewritten(api, "job_rw_2")
+
+    ec.run_rewrite(desk, episode=2, line="Ren confesses instead.", out=io.StringIO())
+
+    notes = api.spine_doc["episode_summaries"][1]["creator_notes"]
+    assert [n["text"] for n in notes] == ["Ren confesses instead."]
+    first, second = _rewrite_keys(api)
+    assert first.endswith("-rewrite-ep02-a1") and second.endswith("-rewrite-ep02-a2")
+    assert api.polled == [("job_rw_2", False)]
+    assert "still running" not in capsys.readouterr().err
+
+
+def test_the_same_line_after_a_failed_send_keeps_its_key_and_note(
+    desk: Path, api: FakeApi
+) -> None:
+    _serve_notes(api)
+    api.routes[("POST", REWRITE)] = _refuse_with_500
+    with pytest.raises(ApiRefused):
+        ec.run_rewrite(desk, episode=2, line="Ren swaps the sugar.", out=io.StringIO())
+    _rewritten(api, "job_rw_1")
+
+    ec.run_rewrite(desk, episode=2, line="Ren swaps the sugar.", out=io.StringIO())
+
+    assert len(api.posted(NOTES)) == 1
+    first, second = _rewrite_keys(api)
+    assert first == second
 
 
 def test_episode_one_is_refused_before_anything_is_sent(
