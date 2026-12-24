@@ -1510,7 +1510,7 @@ def run_rewrite(
     ask: Callable[[str], str] | None = None,
     out: Any = None,
 ) -> Path:
-    """Re-write a drafted, not yet approved episode N (2 on) from the human's direction. Never approves; spends nothing.
+    """Re-write a drafted, not yet approved episode N from the human's direction. Never approves; spends nothing.
 
     ``author`` refuses an episode that is already drafted (``409
     prior_episode_not_approved`` / ``invalid_extension_ordinal``). This adds the
@@ -1526,7 +1526,7 @@ def run_rewrite(
     desk
         Series desk.
     episode
-        Episode ordinal, 2 or more, drafted and not approved on the server.
+        Episode ordinal, drafted and not approved on the server.
     line
         The human's direction (counted against ``author --line``'s limit before sending).
     title
@@ -1542,11 +1542,6 @@ def run_rewrite(
         ``api/spine.json``.
     """
 
-    if episode < 2:
-        raise CommandStopped(
-            "episode 1 is written by the draft (`step`), not re-written: change its lines with `edit` / `line` "
-            "before the script yes. `rewrite` re-writes a drafted episode 2 on"
-        )
     text = rewrite_note_text(line, title)
     out = out or sys.stdout
     desk, state, run = _desk_session(desk)
@@ -1554,6 +1549,11 @@ def run_rewrite(
         if state.phase == "ready_video":
             raise CommandStopped(
                 "a take is in flight on this desk; finish it (`step`) before re-writing an episode"
+            )
+        if episode == 1 and state.phase in {"new", "ready_cast_enrol", "wait_plates"}:
+            raise CommandStopped(
+                "the draft of episode 1 is still running; finish it (`step`) until the script is shown, "
+                "then re-write it. Nothing was sent."
             )
         check_direction_length(run, text, label="rewrite")
         cfg = load_production_config(desk)
@@ -1568,9 +1568,14 @@ def run_rewrite(
                 f"`edit --episode {episode}` / `line` (the cascade after the script gate). Nothing was sent."
             )
         if not summary or authoring_state != "drafted":
+            writer = (
+                "the draft (`step`)"
+                if episode == 1
+                else f"`author --episode {episode}`"
+            )
             raise CommandStopped(
                 f"episode {episode} is not written yet ({authoring_state or 'not on the story'}); write it with "
-                f"`author --episode {episode}`. Nothing was sent."
+                f"{writer}. Nothing was sent."
             )
         episode_id = episode_id_for(spine, episode)
         unit = f"rewrite-ep{episode:02d}"
@@ -8323,13 +8328,11 @@ def add_episode_parsers(
 
     rewrite = sub.add_parser(
         "rewrite",
-        help="Re-write a drafted, not yet approved episode N (2 on) from the human's direction (an episode note), "
+        help="Re-write a drafted, not yet approved episode N from the human's direction (an episode note), "
         "sync its lines, point the desk at it. Free; never approves.",
     )
     rewrite.add_argument("--desk", type=Path, required=True)
-    rewrite.add_argument(
-        "--episode", type=int, required=True, help="Episode ordinal, 2 or more."
-    )
+    rewrite.add_argument("--episode", type=int, required=True, help="Episode ordinal.")
     rewrite.add_argument(
         "--line",
         required=True,
