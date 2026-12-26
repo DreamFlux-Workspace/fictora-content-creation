@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 import unicodedata
@@ -191,14 +190,11 @@ def _slug(text: str) -> str:
 def cast_slug(cast_id: str) -> str:
     """A character's folder and file name on the desk: ``cast_kenji-mori`` -> ``kenji-mori``.
 
-    An id with letters a file name drops (``cast_小春``) gets a short hash, so
-    two such characters never share a folder of auditions.
+    Paid lines are keyed by it, so it never changes for an id, and two ids can
+    share one: never read it back as a character.
     """
 
-    slug = _slug(cast_id.removeprefix("cast_")) or "cast"
-    if cast_id.isascii():
-        return slug
-    return f"{slug}-{hashlib.sha256(cast_id.encode()).hexdigest()[:8]}"
+    return _slug(cast_id.removeprefix("cast_")) or "cast"
 
 
 def _name_slug(text: str) -> str:
@@ -260,7 +256,9 @@ def name_matches(card_id: str, card_name: str, wanted: str) -> bool:
     )
 
 
-def which_one(cards: Sequence[Mapping[str, Any]], wanted: str) -> str:
+def which_one(
+    cards: Sequence[Mapping[str, Any]], wanted: str, *, then: str | None = None
+) -> str:
     """The question a command stops with when what the operator typed fits several characters.
 
     Parameters
@@ -269,6 +267,8 @@ def which_one(cards: Sequence[Mapping[str, Any]], wanted: str) -> str:
         The cast cards it fits.
     wanted
         What the operator typed.
+    then
+        What to do next, where the cast id in place of the name is not the answer.
 
     Returns
     -------
@@ -281,17 +281,24 @@ def which_one(cards: Sequence[Mapping[str, Any]], wanted: str) -> str:
         + ", ".join(str(c[k]) for k in ("name", "role") if c.get(k))
         for c in cards
     )
-    return (
-        f"{len(cards)} characters match {wanted!r}, and nothing was sent for them. Which one do you mean?\n{listed}\n"
+    then = then or (
         f"Run the command again with the cast id in place of the name, for example {cards[0]['cast_id']}."
     )
+    return f"{len(cards)} characters match {wanted!r}, and nothing was sent for them. Which one do you mean?\n{listed}\n{then}"
 
 
-def one_character(spine: Mapping[str, Any], wanted: str) -> dict[str, Any] | None:
+def one_character(
+    spine: Mapping[str, Any],
+    wanted: str,
+    *,
+    by_first_name: bool = False,
+    then: str | None = None,
+) -> dict[str, Any] | None:
     """The one character ``wanted`` names, never the first of several.
 
     A cast id names its character even when someone else's name reads like it,
-    then a whole name, then a reading or slug (:func:`name_matches`).
+    then a whole name. Anything looser, a reading or slug (:func:`name_matches`)
+    or a first name, must fit one person only, counting both kinds together.
 
     Parameters
     ----------
@@ -299,6 +306,11 @@ def one_character(spine: Mapping[str, Any], wanted: str) -> dict[str, Any] | Non
         Spine JSON.
     wanted
         A ``cast_id``, a name, or a slug of either.
+    by_first_name
+        Whether a first name alone finds its character. Without it a first name
+        only makes ``wanted`` unsure.
+    then
+        :func:`which_one`'s next step.
 
     Returns
     -------
@@ -318,17 +330,24 @@ def one_character(spine: Mapping[str, Any], wanted: str) -> dict[str, Any] | Non
         for c in spine.get("cast") or []
         if isinstance(c, Mapping) and c.get("cast_id")
     ]
-    found = (
-        [c for c in cards if str(c["cast_id"]).casefold() == key]
-        or [c for c in cards if str(c.get("name") or "").strip().casefold() == key]
-        or [
+    found = [c for c in cards if str(c["cast_id"]).casefold() == key] or [
+        c for c in cards if str(c.get("name") or "").strip().casefold() == key
+    ]
+    if not found:
+        close = [
             c
             for c in cards
             if name_matches(str(c["cast_id"]), str(c.get("name") or ""), wanted)
         ]
-    )
+        if close or by_first_name:
+            found = [
+                c
+                for c in cards
+                if c in close
+                or str(c.get("name") or "").casefold().split()[:1] == [key]
+            ]
     if len(found) > 1:
-        raise ValueError(which_one(found, wanted))
+        raise ValueError(which_one(found, wanted, then=then))
     return dict(found[0]) if found else None
 
 

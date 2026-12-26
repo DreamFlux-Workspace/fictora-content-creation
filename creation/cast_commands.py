@@ -866,7 +866,7 @@ def run_new_character(
     )
     beat_id = str(found["beat_id"])
     cast_id = ec.voice_cast_id(name)
-    existing = ec.named_card(spine, name)
+    existing = ec.named_card(spine, name, then=ec.NAME_IN_USE)
     if existing is not None:
         cast_id = str(existing["cast_id"])
         # A run cut short left this very name on the beat; anyone else who fits keeps their line and look.

@@ -768,7 +768,7 @@ def keep_unheard_refusal(
         (a free sample, or an audition on the desk).
     """
 
-    from creation.post.desk import cast_slug
+    from creation.post.voice import audition_dirs
     from creation.rules_epoch import is_legacy
 
     if is_legacy(desk):
@@ -776,10 +776,7 @@ def keep_unheard_refusal(
     silent = [
         voice
         for voice in voices
-        if not voice.sample_url
-        and not any(
-            (desk / "shared" / "voices" / cast_slug(voice.cast_id)).glob("audition-v*")
-        )
+        if not voice.sample_url and not audition_dirs(desk, voice.cast_id)
     ]
     if silent:
         return "\n".join(

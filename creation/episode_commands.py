@@ -2081,7 +2081,20 @@ def resolve_line_id(spine: Mapping[str, Any], ref: str, *, episode: int) -> str:
     )
 
 
-def named_card(spine: Mapping[str, Any], who: str) -> dict[str, Any] | None:
+#: The next step for a new character's name that people in the story already have.
+NAME_IN_USE = (
+    "To give one of them the line, run `line --add` with --speaker and their cast id. "
+    "For someone new, use another name."
+)
+
+
+def named_card(
+    spine: Mapping[str, Any],
+    who: str,
+    *,
+    by_first_name: bool = False,
+    then: str | None = None,
+) -> dict[str, Any] | None:
     """The one cast card ``who`` names (a cast id or a name), or ``None``.
 
     Parameters
@@ -2090,6 +2103,8 @@ def named_card(spine: Mapping[str, Any], who: str) -> dict[str, Any] | None:
         Spine JSON.
     who
         What the operator typed.
+    by_first_name, then
+        As :func:`creation.post.desk.one_character` takes them.
 
     Returns
     -------
@@ -2103,7 +2118,7 @@ def named_card(spine: Mapping[str, Any], who: str) -> dict[str, Any] | None:
     """
 
     try:
-        return one_character(spine, who)
+        return one_character(spine, who, by_first_name=by_first_name, then=then)
     except ValueError as exc:
         raise CommandStopped(str(exc)) from None
 
@@ -2860,17 +2875,16 @@ def build_line_add_remove_patch(
             raise CommandStopped(
                 f"--new-voice {new_voice!r} speaks the added line; drop --speaker {speaker!r}"
             )
-        taken = next(
-            (
-                cid
-                for cid, name in names.items()
-                if name.strip().lower() == new_voice.strip().lower()
-            ),
-            None,
-        )
-        if taken is not None:
+        taken = [
+            c
+            for c in spine.get("cast") or []
+            if str(c.get("name") or "").strip().lower() == new_voice.strip().lower()
+        ]
+        if len(taken) > 1:
+            raise CommandStopped(which_one(taken, new_voice, then=NAME_IN_USE))
+        if taken:
             raise CommandStopped(
-                f"{new_voice!r} is already in the cast ({taken}): give them the line with --speaker"
+                f"{new_voice!r} is already in the cast ({taken[0]['cast_id']}): give them the line with --speaker"
             )
         cast_id = voice_cast_id(new_voice)
         card: dict[str, Any] = {
@@ -4756,25 +4770,13 @@ def run_look_frame(
 def _look_note_cast_id(spine: Mapping[str, Any], who: str) -> str:
     """Resolve ``--on`` (a cast id, a full name or a first name) to one cast id, or stop naming the cast."""
 
-    card = named_card(spine, who)
+    card = named_card(spine, who, by_first_name=True)
     if card is not None:
         return str(card["cast_id"])
-    names = _cast_names(spine)
-    wanted = who.strip().casefold()
-    matches = [
-        cast_id
-        for cast_id, name in names.items()
-        if name.split()[0].casefold() == wanted
-    ]
-    if len(matches) > 1:
-        cards = [c for c in spine.get("cast") or [] if c.get("cast_id") in matches]
-        raise CommandStopped(which_one(cards, who.strip()))
-    if not matches:
-        raise CommandStopped(
-            f"--on {who!r} names nobody in this story; "
-            f"the cast is: {', '.join(names.values()) or 'none'}"
-        )
-    return matches[0]
+    raise CommandStopped(
+        f"--on {who!r} names nobody in this story; "
+        f"the cast is: {', '.join(_cast_names(spine).values()) or 'none'}"
+    )
 
 
 def look_note_scope(note: Mapping[str, Any], spine: Mapping[str, Any]) -> str:

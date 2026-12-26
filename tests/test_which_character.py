@@ -205,3 +205,20 @@ def test_a_new_character_never_takes_over_a_renamed_characters_line(
             desk, name="Dev", out=io.StringIO(), **{**SAM, "beat": beat["beat_id"]}
         )
     assert _sent(api) == []
+
+
+def test_a_new_voice_whose_name_two_people_have_says_what_works(
+    desk: Path, two_rens: FakeApi
+) -> None:
+    with pytest.raises(ec.CommandStopped, match="Which one do you mean") as stopped:
+        ec.run_line(
+            desk, episode=1, add=True, beat="1", text="Last train.", new_voice="Ren", role="Guard",
+            voice_description="An older man", out=io.StringIO(),
+        )  # fmt: skip
+    assert ec.NAME_IN_USE in str(stopped.value)
+    assert _sent(two_rens) == []
+
+
+def test_a_first_name_alone_finds_nobody_where_only_a_note_takes_first_names() -> None:
+    with pytest.raises(ec.CommandStopped, match="no character"):
+        ec.find_card(_cast("Ren Sato"), "Ren")
