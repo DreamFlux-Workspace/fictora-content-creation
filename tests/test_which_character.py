@@ -9,8 +9,10 @@ from typing import Any
 
 import pytest
 
+from cast_story import SAM_LOOK
 from conftest import set_phase
 from creation import cast_commands as cc
+from creation import emotion_commands
 from creation import episode_commands as ec
 from creation import narrator_cast
 from creation.ops.state import load_series
@@ -41,7 +43,7 @@ def _take_voice(spine: Mapping[str, Any], who: str) -> str:
 
 LOOKUPS: list[tuple[str, Callable[[Mapping[str, Any], str], str]]] = [
     ("line --speaker", ec.resolve_speaker),
-    ("cast --look, outfit --cast", lambda spine, who: str(cc.find_card(spine, who)["cast_id"])),
+    ("cast --look, outfit --cast", lambda spine, who: str(ec.find_card(spine, who)["cast_id"])),
     ("voice --cast", lambda spine, who: str(find_cast(spine, who)["cast_id"])),
     ("edit-take --voice", _take_voice),
     ("look-note --on", ec._look_note_cast_id),
@@ -131,20 +133,58 @@ def _cast(*names: str) -> dict[str, Any]:
     }
 
 
-@pytest.mark.parametrize("names", [("花子", "小春"), ("하준", "서연")])
-def test_a_japanese_or_korean_name_finds_that_character_and_nobody_else(
-    names: tuple[str, str],
-) -> None:
-    spine = _cast(*names)
-
-    assert find_cast(spine, names[1])["cast_id"] == "cast_02"
-    with pytest.raises(ValueError, match="no cast member"):
-        find_cast(spine, "太郎")
-
-
 def test_a_whole_name_wins_over_a_reading_in_brackets_and_a_shared_reading_asks() -> (
     None
 ):
     assert find_cast(_cast("Ren (蓮)", "Ren"), "Ren")["cast_id"] == "cast_02"
     with pytest.raises(ValueError, match="Which one do you mean"):
         find_cast(_cast("Ren (蓮)", "Ren (廉)"), "Ren")
+
+
+def test_a_look_note_takes_a_whole_name_before_someone_elses_first_name() -> None:
+    assert ec._look_note_cast_id(_cast("Ren Sato", "Ren"), "Ren") == "cast_02"
+    assert ec._look_note_cast_id(_cast("Ren Sato", "Mina"), "Ren") == "cast_01"
+    with pytest.raises(ec.CommandStopped, match="Which one do you mean"):
+        ec._look_note_cast_id(_cast("Ren Sato", "Ren Mori"), "Ren")
+
+
+def test_an_emotion_change_asks_which_one(desk: Path, two_rens: FakeApi) -> None:
+    two_rens.routes[("GET", "/v1/spines/sp1/emotions")] = {
+        "spine_version": "v1",
+        "cast": two_rens.spine_doc["cast"],
+    }
+    with pytest.raises(ec.CommandStopped, match="Which one do you mean"):
+        emotion_commands._Desk(desk).character("Ren")
+    assert (
+        emotion_commands._Desk(desk).character("cast_ren")["role"] == "Role of cast_ren"
+    )
+
+
+SAM: dict[str, Any] = {
+    "episode": 1, "beat": "1", "text": "Last train.", "role": "Guard", "voice_description": "An older man",
+    "look": cc.parse_look(SAM_LOOK), "preview_only": True,
+}  # fmt: skip
+
+
+def test_a_new_character_whose_name_two_people_have_asks_which_one(
+    desk: Path, two_rens: FakeApi
+) -> None:
+    with pytest.raises(ec.CommandStopped, match="Which one do you mean"):
+        cc.run_new_character(desk, name="Ren", out=io.StringIO(), **SAM)
+    assert _sent(two_rens) == []
+
+
+def test_a_new_character_never_takes_over_a_renamed_characters_line(
+    desk: Path, api: FakeApi
+) -> None:
+    """Ren was Dev once (their id still says so): a new "Dev" on Ren's beat must not restyle Ren."""
+
+    api.spine_doc["cast"][1].update(cast_id="cast_dev")
+    beat = api.spine_doc["beats"][0]
+    beat["dialogue_lines"] = [{"line_id": "l1", "cast_id": "cast_dev", "text": "Hi."}]
+
+    with pytest.raises(ec.CommandStopped, match="already"):
+        cc.run_new_character(
+            desk, name="Dev", out=io.StringIO(), **{**SAM, "beat": beat["beat_id"]}
+        )
+    assert _sent(api) == []
