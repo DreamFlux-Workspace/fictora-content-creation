@@ -291,8 +291,8 @@ def one_character(
     then a whole name. Anything looser, a reading or slug (:func:`name_matches`),
     a first name or the name inside a cast id, must fit one person only,
     counting every kind together. A cast id keeps the name its character had
-    first, so that name alone (``Ren`` for ``cast_ren``, now Kai) finds nobody
-    for certain either.
+    first, so that name alone (``Ren`` for ``cast_ren``) is certain only while
+    it is still part of their name (Ren Sato, not Kai).
 
     Parameters
     ----------
@@ -339,7 +339,8 @@ def one_character(
         ]
         if named or in_id or by_first_name:
             found = [c for c in cards if c in named or c in first or c in in_id]
-        sure = named + (first if by_first_name else [])
+        kept = [c for c in in_id if key in str(c.get("name") or "").casefold().split()]
+        sure = named + kept + (first if by_first_name else [])
         if len(found) == 1 and found[0] not in sure:
             cast_id = found[0]["cast_id"]
             then = then or f"If you mean them, use {cast_id} in place of the name."

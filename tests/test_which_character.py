@@ -16,7 +16,7 @@ from creation import emotion_commands
 from creation import episode_commands as ec
 from creation import narrator_cast
 from creation.ops.state import load_series
-from creation.post.desk import find_cast
+from creation.post.desk import find_cast, one_character
 from creation.post.take_edit import TakeEditStop, parse_voice
 from fake_api import FakeApi
 
@@ -255,3 +255,30 @@ def test_a_new_voice_is_refused_a_name_that_is_someones_reading(
             voice_description="An older man", out=io.StringIO(),
         )  # fmt: skip
     assert _sent(api) == []
+
+
+@pytest.mark.parametrize(
+    ("cast_id", "name", "typed"),
+    [
+        ("cast_dez", "Dez Halloran", "Dez"),
+        ("cast_narrator", "The Narrator", "narrator"),
+    ],
+)
+def test_a_name_kept_when_a_surname_or_title_was_added_still_finds_them(
+    cast_id: str, name: str, typed: str
+) -> None:
+    spine = {"cast": [{"cast_id": cast_id, "name": name}]}
+
+    assert one_character(spine, typed) == spine["cast"][0]
+
+
+def test_a_kept_first_name_that_fits_someone_else_too_still_asks() -> None:
+    spine = {
+        "cast": [
+            {"cast_id": "cast_ren", "name": "Ren Sato"},
+            {"cast_id": "cast_ren-2", "name": "Ren Abe"},
+        ]
+    }
+
+    with pytest.raises(ValueError, match="Which one do you mean"):
+        one_character(spine, "Ren")
