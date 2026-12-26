@@ -211,20 +211,10 @@ class _Desk:
     def character(self, cast: str) -> dict[str, Any]:
         """The view's row for a name or cast id (any case)."""
 
-        wanted = _one_line(cast).casefold()
-        rows = [c for c in self.view.get("cast") or [] if isinstance(c, Mapping)]
-        for row in rows:
-            if str(row.get("cast_id") or "").casefold() == wanted:
-                return dict(row)
-        matches = [r for r in rows if _one_line(r.get("name")).casefold() == wanted]
-        if len(matches) == 1:
-            return dict(matches[0])
+        card = ec.named_card(self.view, cast)
+        if card is not None:
+            return card
         known = ", ".join(sorted(self.names.values())) or "none"
-        if matches:
-            raise ec.CommandStopped(
-                f'two characters are called "{cast}": use the cast id ({", ".join(str(m["cast_id"]) for m in matches)}). '
-                "Nothing was sent"
-            )
         raise ec.CommandStopped(
             f'no character "{cast}" in this story (characters: {known}). Nothing was sent'
         )

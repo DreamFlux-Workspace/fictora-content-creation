@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
+import unicodedata
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -187,9 +189,24 @@ def _slug(text: str) -> str:
 
 
 def cast_slug(cast_id: str) -> str:
-    """``cast_kenji-mori`` -> ``kenji-mori``."""
+    """A character's folder and file name on the desk: ``cast_kenji-mori`` -> ``kenji-mori``.
 
-    return _slug(cast_id.removeprefix("cast_")) or "cast"
+    An id with letters a file name drops (``cast_小春``) gets a short hash, so
+    two such characters never share a folder of auditions.
+    """
+
+    slug = _slug(cast_id.removeprefix("cast_")) or "cast"
+    if cast_id.isascii():
+        return slug
+    return f"{slug}-{hashlib.sha256(cast_id.encode()).hexdigest()[:8]}"
+
+
+def _name_slug(text: str) -> str:
+    """A name with only case, spacing and punctuation taken out; every letter, digit and vowel sign stays."""
+
+    folded = unicodedata.normalize("NFKC", text).casefold()
+    kept = (c if unicodedata.category(c)[0] in "LMN" else " " for c in folded)
+    return "-".join("".join(kept).split())
 
 
 def _name_keys(name: str) -> set[str]:
@@ -199,7 +216,7 @@ def _name_keys(name: str) -> set[str]:
     """
 
     keys = {name.casefold()}
-    slug = _slug(name)
+    slug = _name_slug(name)
     if slug:
         keys.add(slug)
     for part in re.split(r"[()（）]", name):
@@ -207,7 +224,7 @@ def _name_keys(name: str) -> set[str]:
         if not part:
             continue
         keys.add(part.casefold())
-        part_slug = _slug(part)
+        part_slug = _name_slug(part)
         if part_slug:
             keys.add(part_slug)
     return keys
@@ -233,14 +250,13 @@ def name_matches(card_id: str, card_name: str, wanted: str) -> bool:
         Whether the card is the one they named.
     """
 
-    key = _slug(wanted.removeprefix("cast_"))
+    key = _name_slug(wanted.removeprefix("cast_"))
     names = _name_keys(card_name)
     return (
         wanted in {card_id, card_name}
         or wanted.casefold() in {card_id.casefold(), *names}
-        # A Japanese or Korean name has no slug, and two empty slugs are not a match.
         or bool(key)
-        and key in {cast_slug(card_id), *names}
+        and key in {_name_slug(card_id.removeprefix("cast_")), *names}
     )
 
 

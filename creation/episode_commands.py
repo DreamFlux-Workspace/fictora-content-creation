@@ -2108,6 +2108,39 @@ def named_card(spine: Mapping[str, Any], who: str) -> dict[str, Any] | None:
         raise CommandStopped(str(exc)) from None
 
 
+def find_card(spine: Mapping[str, Any], who: str) -> dict[str, Any]:
+    """The one cast card ``who`` names (:func:`named_card`), or stop listing the cast.
+
+    Parameters
+    ----------
+    spine
+        Spine JSON.
+    who
+        What the operator typed.
+
+    Returns
+    -------
+    dict[str, Any]
+        The card.
+
+    Raises
+    ------
+    CommandStopped
+        Nobody has that name or id, or several characters match.
+    """
+
+    card = named_card(spine, who)
+    if card is not None:
+        return card
+    listed = (
+        ", ".join(f"{name} ({cid})" for cid, name in _cast_names(spine).items())
+        or "none"
+    )
+    raise CommandStopped(
+        f"no character {who!r} on the story, and nothing was sent; the cast is: {listed}"
+    )
+
+
 def resolve_speaker(spine: Mapping[str, Any], who: str) -> str:
     """Turn ``--speaker`` (a cast name or id) into a cast id already on the story.
 
@@ -4723,14 +4756,15 @@ def run_look_frame(
 def _look_note_cast_id(spine: Mapping[str, Any], who: str) -> str:
     """Resolve ``--on`` (a cast id, a full name or a first name) to one cast id, or stop naming the cast."""
 
+    card = named_card(spine, who)
+    if card is not None:
+        return str(card["cast_id"])
     names = _cast_names(spine)
     wanted = who.strip().casefold()
-    if who.strip() in names:
-        return who.strip()
     matches = [
         cast_id
         for cast_id, name in names.items()
-        if name.casefold() == wanted or name.split()[0].casefold() == wanted
+        if name.split()[0].casefold() == wanted
     ]
     if len(matches) > 1:
         cards = [c for c in spine.get("cast") or [] if c.get("cast_id") in matches]
@@ -6640,17 +6674,7 @@ def run_plate_note(
     desk, state, run = _desk_session(desk)
     try:
         spine = run.spine(state.spine_id or "")
-        everyone = [
-            card
-            for card in spine.get("cast") or []
-            if isinstance(card, Mapping) and card.get("cast_id")
-        ]
-        card = named_card(spine, cast)
-        if card is None:
-            names = ", ".join(f"{c.get('name')} ({c['cast_id']})" for c in everyone)
-            raise CommandStopped(
-                f"no character {cast!r} on the story; the cast is: {names}"
-            )
+        card = find_card(spine, cast)
         cast_id = str(card["cast_id"])
         if remove is not None:
             ids = [
@@ -6884,18 +6908,8 @@ def run_redraw_plate_with_note(
     folder, ep = _plates_home(desk)
     try:
         spine = run.spine(state.spine_id or "")
-        everyone = [
-            card
-            for card in spine.get("cast") or []
-            if isinstance(card, Mapping) and card.get("cast_id")
-        ]
         cards = drawn_cast_rows(spine)
-        named = named_card(spine, cast)
-        if named is None:
-            names = ", ".join(f"{c.get('name')} ({c['cast_id']})" for c in everyone)
-            raise CommandStopped(
-                f"no character {cast!r} on the story; the cast is: {names}"
-            )
+        named = find_card(spine, cast)
         _refuse_voice_only(named)
         index, card = next(
             (i, c)
@@ -9735,6 +9749,7 @@ __all__ = [
     "memory_body",
     "parse_assignment",
     "resolve_line_id",
+    "find_card",
     "named_card",
     "resolve_speaker",
     "run_arc_list",

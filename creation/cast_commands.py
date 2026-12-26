@@ -523,27 +523,6 @@ def look_patch(
     return patch, changed
 
 
-def find_card(spine: Mapping[str, Any], who: str) -> Mapping[str, Any]:
-    """The one cast card named ``who`` (name or ``cast_id``, any case).
-
-    Raises
-    ------
-    CommandStopped
-        Nobody has that name or id, or several characters share the name.
-    """
-
-    card = ec.named_card(spine, who)
-    if card is not None:
-        return card
-    listed = (
-        ", ".join(f"{name} ({cid})" for cid, name in ec._cast_names(spine).items())
-        or "none"
-    )
-    raise ec.CommandStopped(
-        f"no character {who!r} on the story; nothing was sent. The cast is: {listed}"
-    )
-
-
 def _send_cast_patch(
     desk: Path,
     patch: dict[str, Any],
@@ -686,7 +665,7 @@ def run_cast_look(
         spine = run.spine(state.spine_id or "")
     finally:
         run.client.close()
-    card = find_card(spine, name)
+    card = ec.find_card(spine, name)
     patch, changed = look_patch(
         spine, card, look, replace_description=replace_description
     )
@@ -721,7 +700,7 @@ def run_cast_look(
     )
     if next_step:
         print(
-            plate_next_step(desk, fresh, find_card(fresh, str(card["cast_id"]))),
+            plate_next_step(desk, fresh, ec.find_card(fresh, str(card["cast_id"]))),
             file=out,
         )
     if verdict:
@@ -887,14 +866,12 @@ def run_new_character(
     )
     beat_id = str(found["beat_id"])
     cast_id = ec.voice_cast_id(name)
-    existing = next(
-        (c for c in spine.get("cast") or []
-         if isinstance(c, Mapping) and str(c.get("name") or "").strip().casefold() == name.strip().casefold()),
-        None,
-    )  # fmt: skip
+    existing = ec.named_card(spine, name)
     if existing is not None:
         cast_id = str(existing["cast_id"])
-        if _beat_line(spine, beat_id, cast_id) is None:
+        # A run cut short left this very name on the beat; anyone else who fits keeps their line and look.
+        resumed = str(existing.get("name") or "").strip().casefold() == name.strip().casefold()  # fmt: skip
+        if not resumed or _beat_line(spine, beat_id, cast_id) is None:
             raise ec.CommandStopped(
                 f"{name!r} is already in the cast ({cast_id}): give them the line with --speaker"
             )
@@ -1006,7 +983,7 @@ def run_new_character(
 
     # 2. the look.
     try:
-        card_now = find_card(current, cast_id)
+        card_now = ec.find_card(current, cast_id)
         patch, changed = look_patch(current, card_now, look)
         if changed:
             print(f"look for {name} ({cast_id}) (2/{len(plan)}):", file=out)
@@ -1121,7 +1098,7 @@ def run_new_character(
             ),
             file=out,
         )
-    print(plate_next_step(desk, current, find_card(current, cast_id)), file=out)
+    print(plate_next_step(desk, current, ec.find_card(current, cast_id)), file=out)
     for row in ec.edit_verdict(steps):
         print(row, file=out)
     return desk / "api" / "spine.json"
@@ -1405,7 +1382,6 @@ __all__ = [
     "STAGING_HELP",
     "declared_language",
     "english_show_pin",
-    "find_card",
     "language_code",
     "NEVER_REMOVE",
     "look_patch",

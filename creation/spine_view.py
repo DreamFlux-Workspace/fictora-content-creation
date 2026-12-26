@@ -1077,9 +1077,10 @@ def off_screen_speaker_lines(
 
 
 def _plain_text(text: str) -> str:
-    return "".join(
-        c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c)
-    )
+    """``text`` without Latin accents (Genzō reads Genzo); a kana's voiced mark stays (ガ is not カ)."""
+
+    bare = re.sub("[\u0300-\u036f]", "", unicodedata.normalize("NFKD", text))
+    return unicodedata.normalize("NFC", bare)
 
 
 def _name_patterns(cast_names: Mapping[str, str]) -> dict[str, list[re.Pattern[str]]]:

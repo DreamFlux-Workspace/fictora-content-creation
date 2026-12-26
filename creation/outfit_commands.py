@@ -167,7 +167,7 @@ class _Desk:
         _, self.state, self.run = ec._desk_session(desk)
         self.spine_id = self.state.spine_id or ""
         self.spine = self.run.spine(self.spine_id)
-        self.card = cc.find_card(self.spine, cast)
+        self.card = ec.find_card(self.spine, cast)
         self.cast_id = str(self.card["cast_id"])
         self.who = str(self.card.get("name") or self.cast_id)
 
@@ -271,7 +271,7 @@ class _Desk:
     def refresh(self, episode: int) -> None:
         self.spine = self.run.spine(self.spine_id)
         save_spine_snapshot(self.desk, episode, self.spine)
-        self.card = cc.find_card(self.spine, self.cast_id)
+        self.card = ec.find_card(self.spine, self.cast_id)
 
 
 def _open(desk: Path, cast: str) -> _Desk:

@@ -162,7 +162,7 @@ def test_an_emotion_change_asks_which_one(desk: Path, two_rens: FakeApi) -> None
 
 SAM: dict[str, Any] = {
     "episode": 1, "beat": "1", "text": "Last train.", "role": "Guard", "voice_description": "An older man",
-    "look": cc.parse_look(SAM_LOOK), "preview_only": True,
+    "look": SAM_LOOK, "preview_only": True,
 }  # fmt: skip
 
 
