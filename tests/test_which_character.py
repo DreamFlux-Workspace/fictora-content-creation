@@ -148,6 +148,20 @@ def test_a_look_note_takes_a_whole_name_before_someone_elses_first_name() -> Non
         ec._look_note_cast_id(_cast("Ren Sato", "Ren Mori"), "Ren")
 
 
+@pytest.mark.parametrize("lookup", [f for _, f in LOOKUPS], ids=[n for n, _ in LOOKUPS])
+def test_a_reading_and_someone_elses_first_name_together_ask_which_one(
+    lookup: Callable[[Mapping[str, Any], str], str],
+) -> None:
+    """ "Ren" is Ren (蓮) without the reading and Ren Sato's first name: neither is the whole name."""
+
+    for names in (("Ren (蓮)", "Ren Sato"), ("Ren Sato", "Ren (蓮)")):
+        with pytest.raises(
+            (ec.CommandStopped, TakeEditStop, ValueError), match="Which one do you mean"
+        ):
+            lookup(_cast(*names), "Ren")
+        assert lookup(_cast(*names), "Ren Sato") == f"cast_{names.index('Ren Sato') + 1:02d}"  # fmt: skip
+
+
 def test_an_emotion_change_asks_which_one(desk: Path, two_rens: FakeApi) -> None:
     two_rens.routes[("GET", "/v1/spines/sp1/emotions")] = {
         "spine_version": "v1",
@@ -166,11 +180,14 @@ SAM: dict[str, Any] = {
 }  # fmt: skip
 
 
-def test_a_new_character_whose_name_two_people_have_asks_which_one(
+def test_a_new_character_whose_name_two_people_have_says_what_works(
     desk: Path, two_rens: FakeApi
 ) -> None:
-    with pytest.raises(ec.CommandStopped, match="Which one do you mean"):
+    with pytest.raises(ec.CommandStopped, match="Which one do you mean") as stopped:
         cc.run_new_character(desk, name="Ren", out=io.StringIO(), **SAM)
+    said = str(stopped.value)
+    assert "--speaker" in said and "another name" in said
+    assert "in place of the name" not in said, "a cast id here only stops again"
     assert _sent(two_rens) == []
 
 
