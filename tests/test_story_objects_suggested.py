@@ -206,3 +206,16 @@ def test_a_kept_object_is_still_held_once_boards_are_drawn(
     with pytest.raises(ec.CommandStopped, match="already has a drawn board"):
         pc.run_remove_prop(desk, prop="Wooden Sign", out=io.StringIO())
     assert all(m != "DELETE" for m, *_ in api.calls)
+
+
+def test_a_suggestion_that_shares_its_name_is_kept_or_removed_by_its_id() -> None:
+    other = {**KEPT, "prop_id": "prop_wooden_sign_2"}
+    (line,) = new_objects_notice(
+        new_objects({"props": [other]}, {"props": [other, SUGGESTED]}),
+        suggested={SIGN_ID},
+        desk="desks/x",
+    )
+
+    assert line.startswith("story object suggested: Wooden Sign (prop_wooden_sign).")
+    assert f'keep-prop --desk desks/x --prop "{SIGN_ID}"' in line
+    assert f'remove-prop --desk desks/x --prop "{SIGN_ID}"' in line

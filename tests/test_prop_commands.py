@@ -986,3 +986,64 @@ def test_an_in_flight_plates_job_is_picked_up_under_the_same_key(
 
     first, second = _enrol_keys(api)
     assert first == second
+
+
+# --- two objects with one name -----------------------------------------------------------------
+
+OTHER_SIGN_ID = "prop_wooden_sign_2"
+
+
+def _two_signs(api: FakeApi) -> None:
+    _serve(api)
+    api.spine_doc["props"].append(_sign(prop_id=OTHER_SIGN_ID, name="wooden  SIGN"))
+
+
+@pytest.mark.parametrize("confirm", [False, True], ids=["asking", "with the yes"])
+def test_a_name_two_objects_share_stops_the_redraw_before_anything_is_sent_or_paid(
+    desk: Path, api: FakeApi, confirm: bool
+) -> None:
+    set_phase(desk, "wait_board")
+    _two_signs(api)
+    out = io.StringIO()
+
+    with pytest.raises(
+        CommandStopped,
+        match=r"2 objects are called 'Wooden Sign': Wooden Sign \(prop_wooden_sign\), wooden  SIGN "
+        r"\(prop_wooden_sign_2\)\. Nothing was sent or paid\. Name the one you mean by its id: --prop <id>",
+    ):
+        pc.run_redraw_prop(
+            desk, prop="Wooden Sign", note=NOTE, confirm_spend=confirm, out=out
+        )
+
+    assert "about $" not in out.getvalue()
+    assert api.posted(REDRAW) == [] and api.posted(ENROL) == []
+    assert load_production(desk).drawing_estimates == {}
+    assert load_series(desk).spend_log == []
+
+
+def test_an_object_named_by_its_id_redraws_that_one_and_its_printed_command_names_the_id(
+    desk: Path, api: FakeApi
+) -> None:
+    set_phase(desk, "wait_board")
+    _two_signs(api)
+    out = io.StringIO()
+
+    _redraw(desk, out, prop=SIGN_ID)
+
+    assert f'redraw-prop --desk {desk} --prop "{SIGN_ID}"' in out.getvalue()
+    assert api.posted(REDRAW) == [{"spine_version": "v5", "text": NOTE}]
+    assert [e.unit for e in load_series(desk).spend_log] == [f"object-redraw:{SIGN_ID}"]
+
+
+@pytest.mark.parametrize("command", ["keep", "remove"])
+def test_keeping_or_removing_by_a_shared_name_stops_before_anything_is_sent(
+    desk: Path, api: FakeApi, command: str
+) -> None:
+    set_phase(desk, "wait_board")
+    _two_signs(api)
+    run = pc.run_keep_prop if command == "keep" else pc.run_remove_prop
+
+    with pytest.raises(CommandStopped, match=r"2 objects are called 'Wooden Sign'"):
+        run(desk, prop="Wooden Sign", out=io.StringIO())
+
+    assert [call for call in api.calls if call[0] != "GET"] == []

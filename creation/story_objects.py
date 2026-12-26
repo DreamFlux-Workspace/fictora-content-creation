@@ -44,6 +44,20 @@ def _cards(spine: Mapping[str, Any]) -> list[Mapping[str, Any]]:
     ]
 
 
+def prop_name_key(name: Any) -> str:
+    """An object's name as ``--prop`` matches it: spacing and case ignored, every letter kept."""
+
+    return " ".join(str(name or "").split()).casefold()
+
+
+def prop_ref(cards: list[Mapping[str, Any]], card: Mapping[str, Any]) -> str:
+    """What a printed command passes as ``--prop``: the name, or the ``prop_id`` when another object shares it."""
+
+    key = prop_name_key(card.get("name"))
+    shared = sum(1 for other in cards if prop_name_key(other.get("name")) == key) > 1
+    return str(card["prop_id"]) if shared or not key else str(card.get("name"))
+
+
 def is_suggested(card: Mapping[str, Any]) -> bool:
     """Whether the server only suggested this object and is waiting for the human's yes (``proposed``)."""
 
@@ -367,19 +381,24 @@ def owed_digest(ids: Collection[str], *, attempt: int = 0) -> str:
 
 def new_objects(
     before: Mapping[str, Any], after: Mapping[str, Any]
-) -> list[tuple[str, str]]:
+) -> list[tuple[str, str, str]]:
     """The story objects ``after`` has that ``before`` did not, in card order."""
 
     known = {str(card["prop_id"]) for card in _cards(before)}
+    cards = _cards(after)
     return [
-        (str(card["prop_id"]), str(card.get("name") or card["prop_id"]))
-        for card in _cards(after)
+        (
+            str(card["prop_id"]),
+            str(card.get("name") or card["prop_id"]),
+            prop_ref(cards, card),
+        )
+        for card in cards
         if str(card["prop_id"]) not in known
     ]
 
 
 def new_objects_notice(
-    found: list[tuple[str, str]],
+    found: list[tuple[str, str, str]],
     *,
     suggested: Collection[str] = (),
     desk: str = "D",
@@ -389,7 +408,7 @@ def new_objects_notice(
     Parameters
     ----------
     found
-        ``(prop_id, name)`` of each new object (:func:`new_objects`).
+        ``(prop_id, name, ref)`` of each new object (:func:`new_objects`); ``ref`` goes in printed commands.
     suggested
         The ``prop_id`` s the server only suggested (``proposed``): nothing is
         drawn or paid for them until the human says yes.
@@ -398,13 +417,13 @@ def new_objects_notice(
     """
 
     lines: list[str] = []
-    for prop_id, name in found:
+    for prop_id, name, ref in found:
         if prop_id in suggested:
             lines.append(
                 f"story object suggested: {name} ({prop_id}). Nothing is drawn or paid unless the human "
-                f'says yes. Keep it: `fictora-produce keep-prop --desk {desk} --prop "{name}"` (free; the '
+                f'says yes. Keep it: `fictora-produce keep-prop --desk {desk} --prop "{ref}"` (free; the '
                 f"server then draws its picture once). Not needed: "
-                f'`fictora-produce remove-prop --desk {desk} --prop "{name}"` (free). Left alone, boards draw '
+                f'`fictora-produce remove-prop --desk {desk} --prop "{ref}"` (free). Left alone, boards draw '
                 "it from the story's words."
             )
         else:
@@ -422,6 +441,8 @@ __all__ = [
     "is_suggested",
     "new_objects",
     "new_objects_notice",
+    "prop_name_key",
+    "prop_ref",
     "object_picture_urls",
     "object_slug",
     "ObjectPriceUnreadable",
