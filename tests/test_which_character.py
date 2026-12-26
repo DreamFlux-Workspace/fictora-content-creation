@@ -183,7 +183,7 @@ def test_a_new_character_never_takes_over_a_renamed_characters_line(
     beat = api.spine_doc["beats"][0]
     beat["dialogue_lines"] = [{"line_id": "l1", "cast_id": "cast_dev", "text": "Hi."}]
 
-    with pytest.raises(ec.CommandStopped, match="already"):
+    with pytest.raises(ec.CommandStopped, match="already finds Ren .cast_dev."):
         cc.run_new_character(
             desk, name="Dev", out=io.StringIO(), **{**SAM, "beat": beat["beat_id"]}
         )

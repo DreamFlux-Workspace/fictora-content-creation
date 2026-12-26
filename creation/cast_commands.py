@@ -873,7 +873,8 @@ def run_new_character(
         resumed = str(existing.get("name") or "").strip().casefold() == name.strip().casefold()  # fmt: skip
         if not resumed or _beat_line(spine, beat_id, cast_id) is None:
             raise ec.CommandStopped(
-                f"{name!r} is already in the cast ({cast_id}): give them the line with --speaker"
+                f"{name!r} already finds {existing.get('name')} ({cast_id}) in the cast: give them the line with "
+                f"--speaker {cast_id}, or use another name for someone new. Nothing was sent."
             )
     else:
         others = [
