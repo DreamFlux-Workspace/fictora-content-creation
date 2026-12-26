@@ -17,7 +17,6 @@ from creation import episode_commands as ec
 from creation import narrator_cast, new_cast
 from creation import outfit_commands as oc
 from creation.plate_traits_print import plate_traits_text
-from creation.post.desk import find_cast
 from creation.stranded_voice import explain_film_refusal, stranded_preflight
 
 FLAG = re.compile(
@@ -95,5 +94,4 @@ def test_removing_a_heard_only_characters_last_line(desk: Path, api: FakeApi) ->
 
     with pytest.raises(ec.CommandStopped, match="no lines") as stopped:
         ec.run_line(desk, episode=1, remove="l9", out=io.StringIO())
-    (who,) = _named_in(str(stopped.value))
-    assert find_cast(spine, who)["cast_id"] == "cast_v1"
+    assert _named_in(str(stopped.value)) == {"cast_v1"}

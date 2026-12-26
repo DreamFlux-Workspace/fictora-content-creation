@@ -118,25 +118,36 @@ def _voices_dir(desk: Path, cast_id: str) -> Path:
     return desk / "shared" / "voices" / cast_slug(cast_id)
 
 
-def _is_someone_elses(audition: Path, cast_id: str) -> bool:
+def _made_for(audition: Path) -> str | None:
     try:
         listing = json.loads((audition / "auditions.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return False
-    return listing.get("cast_id", cast_id) != cast_id
+        return None
+    return listing.get("cast_id")
 
 
-def audition_dirs(desk: Path, cast_id: str) -> list[Path]:
+def audition_dirs(desk: Path, spine: Mapping[str, Any], cast_id: str) -> list[Path]:
     """The character's ``shared/voices/<cast>/audition-vN`` folders, oldest first.
 
-    Two ids can share the ``<cast>`` folder (:func:`cast_slug`), so a set made for someone else is left out.
+    Two ids can share the ``<cast>`` folder (:func:`cast_slug`). A set made for
+    someone else is left out there, and so is one that does not say whose it is.
     """
 
+    sharing = [
+        c
+        for c in spine.get("cast") or []
+        if cast_slug(str(c.get("cast_id"))) == cast_slug(cast_id)
+    ]
+    unsaid = None if len(sharing) > 1 else cast_id
     root = _voices_dir(desk, cast_id)
     found = []
     for path in root.glob("audition-v*") if root.is_dir() else []:
         number = path.name.removeprefix("audition-v")
-        if path.is_dir() and number.isdigit() and not _is_someone_elses(path, cast_id):
+        if (
+            path.is_dir()
+            and number.isdigit()
+            and (_made_for(path) or unsaid) == cast_id
+        ):
             found.append((int(number), path))
     return [path for _, path in sorted(found)]
 
@@ -380,7 +391,7 @@ def run_voice_audition(
             raise ValueError(
                 f'{name} speaks no line{where} on the spine; audition new wording with --text "..." instead'
             )
-        existing = audition_dirs(desk, cast_id)
+        existing = audition_dirs(desk, spine, cast_id)
         unfinished = (
             existing[-1]
             if existing and not (existing[-1] / "auditions.json").is_file()
@@ -511,7 +522,7 @@ def run_voice_pick(
         cast_id, name = str(card["cast_id"]), str(card.get("name") or card["cast_id"])
         listed = [
             p / "auditions.json"
-            for p in audition_dirs(desk, cast_id)
+            for p in audition_dirs(desk, spine, cast_id)
             if (p / "auditions.json").is_file()
         ]
         if not listed:
@@ -695,7 +706,7 @@ def run_voice_gate(
         if not voices:
             print("Nobody speaks a line on the spine: no voice to approve.", file=out)
             return []
-        refused = keep_unheard_refusal(desk, voices, heard=heard)
+        refused = keep_unheard_refusal(desk, spine, voices, heard=heard)
         if refused:
             raise ValueError(refused)
         note = approvals.note

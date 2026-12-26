@@ -5,16 +5,14 @@ from __future__ import annotations
 import json
 from collections.abc import Callable
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 
 import httpx
 import pytest
-from conftest import SPINE
+from conftest import SPINE, serve_story
 from test_kit_cut_and_blur_on_server import Server, install_stand_in
 
 from creation.cli_produce import main
-from creation.post import desk as post_desk_module
 
 COMMANDS = [("finish", "--voice"), ("revoice", "--cast")]
 
@@ -22,15 +20,6 @@ COMMANDS = [("finish", "--voice"), ("revoice", "--cast")]
 @pytest.fixture
 def server(post_desk: Path, monkeypatch: pytest.MonkeyPatch) -> Server:
     return install_stand_in(monkeypatch)
-
-
-def _story_now(
-    monkeypatch: pytest.MonkeyPatch, answer: Callable[[], dict[str, Any]]
-) -> None:
-    run = SimpleNamespace(
-        spine=lambda _id: answer(), client=SimpleNamespace(close=lambda: None)
-    )
-    monkeypatch.setattr(post_desk_module, "open_api", lambda *_a, **_k: run)
 
 
 def _with_second_aya() -> dict[str, Any]:
@@ -54,7 +43,7 @@ def test_a_newer_character_with_the_same_name_makes_it_ask(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    _story_now(monkeypatch, _with_second_aya)
+    serve_story(monkeypatch, _with_second_aya)
 
     assert _change(post_desk, command, "Aya") == 2
     assert server.requests == []
@@ -83,7 +72,7 @@ def test_a_story_that_cannot_be_read_stops_and_sends_nothing(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    _story_now(monkeypatch, unreadable)
+    serve_story(monkeypatch, unreadable)
 
     assert _change(post_desk, command, "Aya") == 2
     assert server.requests == []

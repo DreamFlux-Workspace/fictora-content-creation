@@ -21,6 +21,8 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
+from creation.post.desk import name_to_type
+
 #: Most the plates yes waits for the server's sheet read to land.
 WAIT_SECONDS = 20.0
 #: Pause between two reads of the story while waiting.
@@ -190,7 +192,7 @@ def plate_traits_text(
                     f"!! {name}'s card and sheet disagree on {trait}: the card says "
                     f'"{card_says}", the sheet shows "{sheet_shows}". '
                     "Takes keep the card's words. Show the human: if the card is right, redraw the "
-                    f'sheet (`redraw-plate --cast "{name}" --note "..."`, $0.30); if the sheet is right, '
+                    f'sheet (`redraw-plate --cast "{name_to_type(spine, str(card.get("cast_id")))}" --note "..."`, $0.30); if the sheet is right, '
                     "note it in run-notes: the takes still say the card's words."
                 )
     pending = plate_traits_pending(spine)

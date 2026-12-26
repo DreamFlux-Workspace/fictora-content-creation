@@ -748,7 +748,7 @@ def _listen_first_commands(desk: Path, pending: list[CastVoice]) -> list[str]:
 
 
 def keep_unheard_refusal(
-    desk: Path, voices: Sequence[CastVoice], *, heard: bool
+    desk: Path, spine: Mapping[str, Any], voices: Sequence[CastVoice], *, heard: bool
 ) -> str | None:
     """The refusal of ``voice --keep`` on a new desk before the human heard the voice, or ``None``.
 
@@ -756,6 +756,8 @@ def keep_unheard_refusal(
     ----------
     desk
         Series desk.
+    spine
+        Spine JSON.
     voices
         The voices the keep would cover.
     heard
@@ -776,7 +778,7 @@ def keep_unheard_refusal(
     silent = [
         voice
         for voice in voices
-        if not voice.sample_url and not audition_dirs(desk, voice.cast_id)
+        if not voice.sample_url and not audition_dirs(desk, spine, voice.cast_id)
     ]
     if silent:
         return "\n".join(

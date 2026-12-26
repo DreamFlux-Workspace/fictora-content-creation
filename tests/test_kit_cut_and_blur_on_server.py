@@ -14,6 +14,7 @@ from typing import Any
 
 import httpx
 import pytest
+from conftest import serve_story
 
 from creation.cli_produce import main
 from creation.post import server_finish, take_edit, take_handles
@@ -70,6 +71,7 @@ class Server:
 
 def install_stand_in(monkeypatch: pytest.MonkeyPatch) -> Server:
     stand_in = Server()
+    serve_story(monkeypatch)
     monkeypatch.setattr(
         server_finish, "_api", lambda desk: (BASE, {"Authorization": "Bearer t"})
     )

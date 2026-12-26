@@ -1279,7 +1279,6 @@ def _send_take_edits(
     try:
         request = build_request(
             desk=desk,
-            episode=args.episode,
             mutes=edits.get("mute", ()),
             voices=edits.get("voice", ()),
             cues=edits.get("cue", ()),

@@ -227,8 +227,8 @@ def test_an_auditioned_voice_can_be_kept_once_heard(
     (desk / "shared" / "voices" / "hana" / "audition-v1").mkdir(parents=True)
     hana = [v for v in speaking_voices(api.spine_doc) if v.cast_id == "cast_hana"]
 
-    assert keep_unheard_refusal(desk, hana, heard=True) is None
-    assert keep_unheard_refusal(desk, hana, heard=False) is not None
+    assert keep_unheard_refusal(desk, api.spine_doc, hana, heard=True) is None
+    assert keep_unheard_refusal(desk, api.spine_doc, hana, heard=False) is not None
 
 
 def test_a_legacy_desk_keeps_as_before(
@@ -240,5 +240,8 @@ def test_a_legacy_desk_keeps_as_before(
     _show(api, monkeypatch, mode="locked")
 
     assert (
-        keep_unheard_refusal(desk, speaking_voices(api.spine_doc), heard=False) is None
+        keep_unheard_refusal(
+            desk, api.spine_doc, speaking_voices(api.spine_doc), heard=False
+        )
+        is None
     )

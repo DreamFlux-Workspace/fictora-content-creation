@@ -66,6 +66,7 @@ from creation.captions import is_english
 from creation.cli_text import TextArgError, text_or_file
 from creation.desk_media_urls import drawn_cast_rows
 from creation.orchestrate import save_spine_snapshot
+from creation.post.desk import name_to_type
 from creation.spine_view import episode_id_for
 
 #: A look that names no expression, gaze or posture gets these (printed with the change).
@@ -598,17 +599,18 @@ def plate_next_step(
     """What to do after a character gets a look: their plate, or nothing while they are heard only."""
 
     name = str(card.get("name") or card["cast_id"])
+    typed = name_to_type(spine, str(card["cast_id"]))
     drawn = {str(row["cast_id"]) for row in drawn_cast_rows(dict(spine))}
     if str(card["cast_id"]) not in drawn:
         return (
             f"{name} is heard only for now: no plate is drawn. When a frame or an on-screen line shows them, draw "
-            f'their plate: fictora-produce redraw-plate --desk {desk} --cast "{name}" --note "first drawing from '
+            f'their plate: fictora-produce redraw-plate --desk {desk} --cast "{typed}" --note "first drawing from '
             'the new look" ($0.30).'
         )
     if not _has_plates(spine):
         return f"next: {name}'s plate is drawn with the others at the plates step (`fictora-produce step`)."
     return (
-        f'next: fictora-produce redraw-plate --desk {desk} --cast "{name}" --note "first drawing from the new '
+        f'next: fictora-produce redraw-plate --desk {desk} --cast "{typed}" --note "first drawing from the new '
         f'look" (draws {name} alone, $0.30; show the contact sheet), then redraw the boards {name} is in.'
     )
 
@@ -872,10 +874,7 @@ def run_new_character(
         # A run cut short left this very name on the beat; anyone else who fits keeps their line and look.
         resumed = str(existing.get("name") or "").strip().casefold() == name.strip().casefold()  # fmt: skip
         if not resumed or _beat_line(spine, beat_id, cast_id) is None:
-            raise ec.CommandStopped(
-                f"{name!r} already finds {existing.get('name')} ({cast_id}) in the cast: give them the line with "
-                f"--speaker {cast_id}, or use another name for someone new. Nothing was sent."
-            )
+            raise ec.CommandStopped(ec.already_in_cast(name, existing))
     else:
         others = [
             ln for ln in found.get("dialogue_lines") or [] if isinstance(ln, Mapping)

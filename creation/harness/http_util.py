@@ -317,18 +317,17 @@ def voices_hold_text(body: Any, *, desk: str | Path | None = None) -> str | None
     if error is None:
         return None
     details = error.get("details") if isinstance(error.get("details"), Mapping) else {}
-    names = [str(name) for name in details.get("names") or [] if str(name).strip()]
-    if not names:
-        names = [
-            str(cid)
-            for cid in details.get("pending_cast_ids") or []
-            if str(cid).strip()
-        ]
+    ids = [
+        str(cid) for cid in details.get("pending_cast_ids") or [] if str(cid).strip()
+    ]
+    names = [
+        str(name) for name in details.get("names") or [] if str(name).strip()
+    ] or ids
     said = str(error.get("message") or "").strip() or (
         "Filming is waiting: these characters need the human's yes on their voices."
     )
     where = str(desk) if desk is not None else "<desk>"
-    first = names[0] if names else "NAME"
+    first = (ids or names or ["NAME"])[0]
     lines = [
         said,
         "Nothing was filmed or charged.",

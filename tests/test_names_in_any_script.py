@@ -70,10 +70,11 @@ def test_koharu_with_a_reading_is_found_by_either_part(other: str, typed: str) -
     assert _found(_story(other, "Koharu (小春)"), typed) == "Koharu (小春)"
 
 
-@pytest.mark.parametrize("typed", ["cast_小春", "小春"])
-def test_a_cast_id_with_no_latin_letters_finds_its_own_character(typed: str) -> None:
+def test_a_cast_id_with_no_latin_letters_finds_its_own_character() -> None:
     spine = _story("Hana", "Koharu", ids=("cast_花子", "cast_小春"))
-    assert _found(spine, typed) == "Koharu"
+    assert _found(spine, "cast_小春") == "Koharu"
+    with pytest.raises(ValueError, match="cast_小春 is now called Koharu"):
+        find_cast(spine, "小春")
 
 
 def test_the_word_cast_is_not_a_character_whose_id_has_no_latin_letters() -> None:

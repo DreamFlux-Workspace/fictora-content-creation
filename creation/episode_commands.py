@@ -87,7 +87,7 @@ from creation.new_cast import new_cast_notice, newcomers_owing_pictures
 
 from creation.story_objects import new_objects, new_objects_notice, suggested_objects
 from creation.desk_media_urls import cast_plate_pairs, drawn_cast_rows
-from creation.post.desk import one_character, which_one
+from creation.post.desk import one_character
 from creation.film_spend import cost_lines, read_kit_spend
 from creation.harness import stages_gated as stages
 from creation import line_fit
@@ -2088,6 +2088,15 @@ NAME_IN_USE = (
 )
 
 
+def already_in_cast(name: str, card: Mapping[str, Any]) -> str:
+    """The stop for a new character whose name already finds ``card``."""
+
+    return (
+        f"{name!r} is already in the cast, as {card.get('name')} ({card['cast_id']}): give them the line with "
+        f"--speaker {card['cast_id']}, or use another name for someone new. Nothing was sent."
+    )
+
+
 def named_card(
     spine: Mapping[str, Any],
     who: str,
@@ -2875,17 +2884,9 @@ def build_line_add_remove_patch(
             raise CommandStopped(
                 f"--new-voice {new_voice!r} speaks the added line; drop --speaker {speaker!r}"
             )
-        taken = [
-            c
-            for c in spine.get("cast") or []
-            if str(c.get("name") or "").strip().lower() == new_voice.strip().lower()
-        ]
-        if len(taken) > 1:
-            raise CommandStopped(which_one(taken, new_voice, then=NAME_IN_USE))
-        if taken:
-            raise CommandStopped(
-                f"{new_voice!r} is already in the cast ({taken[0]['cast_id']}): give them the line with --speaker"
-            )
+        taken = named_card(spine, new_voice, then=NAME_IN_USE)
+        if taken is not None:
+            raise CommandStopped(already_in_cast(new_voice, taken))
         cast_id = voice_cast_id(new_voice)
         card: dict[str, Any] = {
             "cast_id": cast_id,
@@ -3370,7 +3371,9 @@ def new_voice_narrator_answer(
         heard = ask(narrator_question(new_voice)).strip().casefold() in {"y", "yes"}
     else:
         raise NarratorQuestionOpen(
-            stop_message([new_voice], rerun="your `line` command again, with")
+            stop_message(
+                [(new_voice, new_voice)], rerun="your `line` command again, with"
+            )
         )
     if not heard:
         raise CommandStopped(
@@ -3570,7 +3573,7 @@ def run_line(
                 ],
             )
             _guard_strand(
-                stranded, strand_voice=strand_voice, desk=desk, episode=episode,
+                stranded, spine=spine, strand_voice=strand_voice, desk=desk, episode=episode,
                 what="removing " + ", ".join(patch.get("remove_dialogue_line_ids") or []),
                 changed=changed, out=out,
             )  # fmt: skip
@@ -3932,6 +3935,7 @@ def run_shout(
 def _guard_strand(
     stranded: list[tuple[str, str]],
     *,
+    spine: Mapping[str, Any],
     strand_voice: bool,
     desk: Path,
     episode: int,
@@ -3948,7 +3952,7 @@ def _guard_strand(
         return
     if not strand_voice:
         raise CommandStopped(
-            strand_refusal(stranded, desk=desk, episode=episode, what=what)
+            strand_refusal(stranded, spine=spine, desk=desk, episode=episode, what=what)
         )
     warning = strand_override_note(stranded)
     print(warning, file=out)
@@ -4116,7 +4120,7 @@ def run_edit(
         if moved:
             _guard_strand(
                 voices_left_without_lines(spine, speakers=moved),
-                strand_voice=strand_voice, desk=desk, episode=episode,
+                spine=spine, strand_voice=strand_voice, desk=desk, episode=episode,
                 what="giving " + ", ".join(moved) + " to another speaker", changed=changed, out=out,
             )  # fmt: skip
         return patch, changed, what

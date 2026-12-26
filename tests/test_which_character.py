@@ -249,7 +249,7 @@ def test_a_new_voice_is_refused_a_name_that_is_someones_reading(
     desk: Path, api: FakeApi
 ) -> None:
     api.spine_doc["cast"][1]["name"] = "Koharu (小春)"
-    with pytest.raises(ec.CommandStopped, match="already finds Koharu"):
+    with pytest.raises(ec.CommandStopped, match="already in the cast, as Koharu"):
         ec.run_line(
             desk, episode=1, add=True, beat="1", text="Last train.", new_voice="Koharu", role="Guard",
             voice_description="An older man", out=io.StringIO(),

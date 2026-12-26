@@ -226,15 +226,13 @@ def _name_keys(name: str) -> set[str]:
     return keys
 
 
-def name_matches(card_id: str, card_name: str, wanted: str) -> bool:
-    """True when ``wanted`` is this card's id, name, reading, or slug.
+def name_matches(card_name: str, wanted: str) -> bool:
+    """True when ``wanted`` is this name, its slug, or its reading in parentheses.
 
-    A reading in parentheses counts: ``Koharu (小春)`` matches ``Koharu`` and ``小春``.
+    ``Koharu (小春)`` matches ``Koharu`` and ``小春``.
 
     Parameters
     ----------
-    card_id
-        ``cast_id``.
     card_name
         Display name.
     wanted
@@ -243,17 +241,10 @@ def name_matches(card_id: str, card_name: str, wanted: str) -> bool:
     Returns
     -------
     bool
-        Whether the card is the one they named.
+        Whether the name is the one they typed.
     """
 
-    key = _name_slug(wanted.removeprefix("cast_"))
-    names = _name_keys(card_name)
-    return (
-        wanted in {card_id, card_name}
-        or wanted.casefold() in {card_id.casefold(), *names}
-        or bool(key)
-        and key in {_name_slug(card_id.removeprefix("cast_")), *names}
-    )
+    return bool({wanted.casefold(), _name_slug(wanted)} & _name_keys(card_name))
 
 
 def which_one(
@@ -297,15 +288,18 @@ def one_character(
     """The one character ``wanted`` names, never the first of several.
 
     A cast id names its character even when someone else's name reads like it,
-    then a whole name. Anything looser, a reading or slug (:func:`name_matches`)
-    or a first name, must fit one person only, counting both kinds together.
+    then a whole name. Anything looser, a reading or slug (:func:`name_matches`),
+    a first name or the name inside a cast id, must fit one person only,
+    counting every kind together. A cast id keeps the name its character had
+    first, so that name alone (``Ren`` for ``cast_ren``, now Kai) finds nobody
+    for certain either.
 
     Parameters
     ----------
     spine
         Spine JSON.
     wanted
-        A ``cast_id``, a name, or a slug of either.
+        A ``cast_id``, a name, or a slug of the name.
     by_first_name
         Whether a first name alone finds its character. Without it a first name
         only makes ``wanted`` unsure.
@@ -320,11 +314,11 @@ def one_character(
     Raises
     ------
     ValueError
-        Several characters match: :func:`which_one`.
+        Several characters match (:func:`which_one`), or only a cast id does.
     """
 
     wanted = wanted.strip()
-    key = wanted.casefold()
+    key, slug = wanted.casefold(), _name_slug(wanted)
     cards = [
         c
         for c in spine.get("cast") or []
@@ -334,21 +328,53 @@ def one_character(
         c for c in cards if str(c.get("name") or "").strip().casefold() == key
     ]
     if not found:
-        close = [
+        named = [c for c in cards if name_matches(str(c.get("name") or ""), wanted)]
+        first = [
+            c for c in cards if str(c.get("name") or "").casefold().split()[:1] == [key]
+        ]
+        in_id = [
             c
             for c in cards
-            if name_matches(str(c["cast_id"]), str(c.get("name") or ""), wanted)
+            if slug and _name_slug(str(c["cast_id"]).removeprefix("cast_")) == slug
         ]
-        if close or by_first_name:
-            found = [
-                c
-                for c in cards
-                if c in close
-                or str(c.get("name") or "").casefold().split()[:1] == [key]
-            ]
+        if named or in_id or by_first_name:
+            found = [c for c in cards if c in named or c in first or c in in_id]
+        sure = named + (first if by_first_name else [])
+        if len(found) == 1 and found[0] not in sure:
+            cast_id = found[0]["cast_id"]
+            then = then or f"If you mean them, use {cast_id} in place of the name."
+            raise ValueError(
+                f"{wanted!r} is nobody's name in this story, and nothing was sent. "
+                f"{cast_id} is now called {found[0].get('name')}. {then}"
+            )
     if len(found) > 1:
         raise ValueError(which_one(found, wanted, then=then))
     return dict(found[0]) if found else None
+
+
+def name_to_type(spine: Mapping[str, Any], cast_id: str) -> str:
+    """What a printed command calls a character: their name when it finds only them, else their cast id.
+
+    Parameters
+    ----------
+    spine
+        Spine JSON.
+    cast_id
+        The character.
+
+    Returns
+    -------
+    str
+        The name or the cast id.
+    """
+
+    cards = [c for c in spine.get("cast") or [] if isinstance(c, Mapping)]
+    name = next((str(c.get("name") or "") for c in cards if c.get("cast_id") == cast_id), "")  # fmt: skip
+    try:
+        card = one_character(spine, name)
+    except ValueError:
+        return cast_id
+    return name if card and card["cast_id"] == cast_id else cast_id
 
 
 def find_cast(spine: Mapping[str, Any], wanted: str) -> dict[str, Any]:

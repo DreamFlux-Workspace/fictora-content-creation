@@ -47,7 +47,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from creation.post.desk import one_character
+from creation.post.desk import name_to_type, one_character
 
 #: Words that name a narrator-type voice, case-insensitive.
 _NARRATOR_WORDS = re.compile(
@@ -255,13 +255,14 @@ def question(name: str) -> str:
     return f"{name} — heard only, never seen? [y/N] "
 
 
-def stop_message(names: Sequence[str], *, rerun: str) -> str:
+def stop_message(who: Sequence[tuple[str, str]], *, rerun: str) -> str:
     """Return the message a run with nobody to ask stops with.
 
     Parameters
     ----------
-    names
-        The unanswered characters.
+    who
+        Each unanswered character's name, and what the flag calls them
+        (:func:`creation.post.desk.name_to_type`).
     rerun
         The command to run again with a flag, e.g. ``fictora-produce step --desk D``.
 
@@ -272,13 +273,13 @@ def stop_message(names: Sequence[str], *, rerun: str) -> str:
     """
 
     rows = "\n".join(
-        f"  {rerun} --narrator-heard-only {name!r}   (heard only: their lines go off screen, no plate)\n"
-        f"  {rerun} --narrator-on-screen {name!r}   (an ordinary drawn character)"
-        for name in names
+        f"  {rerun} --narrator-heard-only {typed!r}   (heard only: their lines go off screen, no plate)\n"
+        f"  {rerun} --narrator-on-screen {typed!r}   (an ordinary drawn character)"
+        for _, typed in who
     )
-    who = ", ".join(names)
+    names = ", ".join(name for name, _ in who)
     return (
-        f"Stopped, nothing drawn: {who} is named like a narrator. Heard only, never seen? The name does not say, "
+        f"Stopped, nothing drawn: {names} is named like a narrator. Heard only, never seen? The name does not say, "
         "and nobody is here to answer, so the kit will not guess. Ask the human, then run one of:\n"
         + rows
     )
@@ -414,7 +415,13 @@ def settle_narrators(
     if still_open:
         raise NarratorQuestionOpen(
             stop_message(
-                [str(card.get("name") or card.get("cast_id")) for card in still_open],
+                [
+                    (
+                        str(c.get("name") or c["cast_id"]),
+                        name_to_type(spine, str(c["cast_id"])),
+                    )
+                    for c in still_open
+                ],
                 rerun=rerun,
             )
         )

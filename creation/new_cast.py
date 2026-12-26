@@ -17,6 +17,7 @@ from __future__ import annotations
 from typing import Any, Collection, Mapping
 
 from creation.desk_media_urls import drawn_cast_rows
+from creation.post.desk import name_to_type
 
 
 def _cast(spine: Mapping[str, Any]) -> list[Mapping[str, Any]]:
@@ -290,13 +291,17 @@ def cast_without_pictures(
     ]
 
 
-def no_picture_message(missing: list[tuple[str, str]], *, desk: str) -> str:
+def no_picture_message(
+    missing: list[tuple[str, str]], *, spine: Mapping[str, Any], desk: str
+) -> str:
     """The stop the plates step prints when a character it owed got no picture.
 
     Parameters
     ----------
     missing
         From :func:`cast_without_pictures`.
+    spine
+        The story they are in.
     desk
         The desk path, for the commands it prints.
 
@@ -308,8 +313,8 @@ def no_picture_message(missing: list[tuple[str, str]], *, desk: str) -> str:
 
     names = ", ".join(name for _, name in missing)
     draws = "\n".join(
-        f'  fictora-produce redraw-plate --desk {desk} --cast "{name}"  (one picture, ~$0.30)'
-        for _, name in missing
+        f'  fictora-produce redraw-plate --desk {desk} --cast "{name_to_type(spine, cast_id)}"  (one picture, ~$0.30)'
+        for cast_id, _ in missing
     )
     return (
         f"No picture came back for {names}: the server answered with an earlier cast run "
@@ -319,7 +324,11 @@ def no_picture_message(missing: list[tuple[str, str]], *, desk: str) -> str:
 
 
 def cast_stop_message(
-    missing: list[tuple[str, str]], terminal: Mapping[str, Any], *, desk: str
+    missing: list[tuple[str, str]],
+    terminal: Mapping[str, Any],
+    *,
+    spine: Mapping[str, Any],
+    desk: str,
 ) -> str:
     """The stop the plates step prints for characters left without a picture.
 
@@ -333,6 +342,8 @@ def cast_stop_message(
         From :func:`cast_without_pictures`.
     terminal
         The finished cast run's job body.
+    spine
+        The story they are in.
     desk
         The desk path, for the commands it prints.
 
@@ -345,7 +356,7 @@ def cast_stop_message(
     server_said = terminal.get("failed_message")
     if server_said:
         return str(server_said)
-    return no_picture_message(missing, desk=desk)
+    return no_picture_message(missing, spine=spine, desk=desk)
 
 
 __all__ = [

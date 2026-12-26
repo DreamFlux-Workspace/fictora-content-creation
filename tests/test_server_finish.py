@@ -16,6 +16,7 @@ from typing import Any
 
 import httpx
 import pytest
+from conftest import serve_story
 
 from creation.cli_post import LAPTOP_ONLY_FLAGS
 from creation.cli_produce import main
@@ -1014,6 +1015,7 @@ def edit_server(
 
     server = EditServer()
     finished: list[Any] = []
+    serve_story(monkeypatch)
     monkeypatch.setattr(server_finish, "_api", lambda desk: (BASE, dict(HEADERS)))
     monkeypatch.setattr(
         take_handles,
