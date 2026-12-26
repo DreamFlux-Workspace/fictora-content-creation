@@ -50,12 +50,26 @@ def prop_name_key(name: Any) -> str:
     return " ".join(str(name or "").split()).casefold()
 
 
-def prop_ref(cards: list[Mapping[str, Any]], card: Mapping[str, Any]) -> str:
-    """What a printed command passes as ``--prop``: the name, or the ``prop_id`` when another object shares it."""
+def props_matching(
+    cards: list[Mapping[str, Any]], wanted: Any
+) -> list[Mapping[str, Any]]:
+    """The objects ``--prop wanted`` finds: the one with that ``prop_id``, else every object with that name."""
 
-    key = prop_name_key(card.get("name"))
-    shared = sum(1 for other in cards if prop_name_key(other.get("name")) == key) > 1
-    return str(card["prop_id"]) if shared or not key else str(card.get("name"))
+    wanted = str(wanted or "").strip()
+    by_id = [card for card in cards if str(card["prop_id"]) == wanted]
+    key = prop_name_key(wanted)
+    return by_id or [
+        card for card in cards if key and prop_name_key(card.get("name")) == key
+    ]
+
+
+def prop_to_type(cards: list[Mapping[str, Any]], card: Mapping[str, Any]) -> str:
+    """What a printed command passes as ``--prop``: the name when it finds only this object, else the ``prop_id``."""
+
+    name = str(card.get("name") or "")
+    found = props_matching(cards, name)
+    alone = len(found) == 1 and str(found[0]["prop_id"]) == str(card["prop_id"])
+    return name if alone else str(card["prop_id"])
 
 
 def is_suggested(card: Mapping[str, Any]) -> bool:
@@ -390,7 +404,7 @@ def new_objects(
         (
             str(card["prop_id"]),
             str(card.get("name") or card["prop_id"]),
-            prop_ref(cards, card),
+            prop_to_type(cards, card),
         )
         for card in cards
         if str(card["prop_id"]) not in known
@@ -441,8 +455,6 @@ __all__ = [
     "is_suggested",
     "new_objects",
     "new_objects_notice",
-    "prop_name_key",
-    "prop_ref",
     "object_picture_urls",
     "object_slug",
     "ObjectPriceUnreadable",
@@ -452,6 +464,9 @@ __all__ = [
     "owed_pictures",
     "picture_state",
     "prop_cards",
+    "prop_name_key",
+    "prop_to_type",
+    "props_matching",
     "server_objects_owed",
     "suggested_objects",
     "waiting_suggestions_text",

@@ -29,6 +29,7 @@ from creation.story_objects import (
     objects_to_draw,
     owed_pictures,
     picture_state,
+    prop_to_type,
     suggested_objects,
 )
 from fake_api import FakeApi
@@ -209,7 +210,7 @@ def test_a_kept_object_is_still_held_once_boards_are_drawn(
 
 
 def test_a_suggestion_that_shares_its_name_is_kept_or_removed_by_its_id() -> None:
-    other = {**KEPT, "prop_id": "prop_wooden_sign_2"}
+    other = {**KEPT, "prop_id": "prop_wooden_sign_2", "name": SUGGESTED["name"]}
     (line,) = new_objects_notice(
         new_objects({"props": [other]}, {"props": [other, SUGGESTED]}),
         suggested={SIGN_ID},
@@ -219,3 +220,27 @@ def test_a_suggestion_that_shares_its_name_is_kept_or_removed_by_its_id() -> Non
     assert line.startswith("story object suggested: Wooden Sign (prop_wooden_sign).")
     assert f'keep-prop --desk desks/x --prop "{SIGN_ID}"' in line
     assert f'remove-prop --desk desks/x --prop "{SIGN_ID}"' in line
+
+
+@pytest.mark.parametrize(
+    ("cards", "printed"),
+    [
+        ([SUGGESTED], "Wooden Sign"),
+        (
+            [SUGGESTED, {**KEPT, "prop_id": "prop_other", "name": "wooden   sign"}],
+            SIGN_ID,
+        ),
+        ([SUGGESTED, {**KEPT, "prop_id": "Wooden Sign", "name": "Lamp"}], SIGN_ID),
+        ([{**SUGGESTED, "name": ""}], SIGN_ID),
+    ],
+    ids=[
+        "its own name",
+        "a shared name",
+        "a name that is another object's id",
+        "no name",
+    ],
+)
+def test_a_printed_command_names_the_object_only_when_that_finds_it_alone(
+    cards: list[dict[str, Any]], printed: str
+) -> None:
+    assert prop_to_type(cards, cards[0]) == printed

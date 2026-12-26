@@ -9166,7 +9166,9 @@ def add_episode_parsers(
     )
     prop_redraw.add_argument("--desk", type=Path, required=True)
     prop_redraw.add_argument(
-        "--prop", required=True, help="The object's name or prop_id (see `props`)."
+        "--prop",
+        required=True,
+        help="The object's name, or its prop_id when two objects share a name (see `props`).",
     )
     prop_redraw.add_argument(
         "--note",
@@ -9197,7 +9199,9 @@ def add_episode_parsers(
     )
     prop_keep.add_argument("--desk", type=Path, required=True)
     prop_keep.add_argument(
-        "--prop", required=True, help="The object's name or prop_id (see `props`)."
+        "--prop",
+        required=True,
+        help="The object's name, or its prop_id when two objects share a name (see `props`).",
     )
     prop_remove = sub.add_parser(
         "remove-prop",
@@ -9205,7 +9209,9 @@ def add_episode_parsers(
     )
     prop_remove.add_argument("--desk", type=Path, required=True)
     prop_remove.add_argument(
-        "--prop", required=True, help="The object's name or prop_id (see `props`)."
+        "--prop",
+        required=True,
+        help="The object's name, or its prop_id when two objects share a name (see `props`).",
     )
 
     film = sub.add_parser(

@@ -67,8 +67,8 @@ from creation.story_objects import (
     owed_pictures,
     picture_state,
     prop_cards,
-    prop_name_key,
-    prop_ref,
+    prop_to_type,
+    props_matching,
     waiting_suggestions_text,
 )
 
@@ -121,6 +121,10 @@ PICTURE_DEADLINE_SECONDS = 900.0
 # --- Shared ------------------------------------------------------------------------------------
 
 
+def _listed(cards: list[Mapping[str, Any]]) -> str:
+    return ", ".join(f"{card.get('name')} ({card['prop_id']})" for card in cards)
+
+
 def find_prop(spine: Mapping[str, Any], wanted: str) -> Mapping[str, Any]:
     """The object ``wanted`` names: its ``prop_id``, else the one object with that name (any case or spacing).
 
@@ -143,27 +147,20 @@ def find_prop(spine: Mapping[str, Any], wanted: str) -> Mapping[str, Any]:
     """
 
     cards = prop_cards(spine)
-    by_id = [card for card in cards if str(card["prop_id"]) == wanted.strip()]
-    named = by_id or [
-        card
-        for card in cards
-        if prop_name_key(card.get("name")) == prop_name_key(wanted)
-    ]
+    named = props_matching(cards, wanted)
     if len(named) == 1:
         return named[0]
     if named:
-        both = ", ".join(f"{c.get('name')} ({c['prop_id']})" for c in named)
         raise CommandStopped(
-            f"{len(named)} objects are called {wanted!r}: {both}. Nothing was sent or paid. "
+            f"{len(named)} objects are called {wanted!r}: {_listed(named)}. Nothing was sent or paid. "
             "Name the one you mean by its id: --prop <id>"
         )
     if not cards:
         raise CommandStopped(
             "this story has no objects yet (the server gives objects a picture when an episode is written)"
         )
-    names = ", ".join(f"{c.get('name')} ({c['prop_id']})" for c in cards)
     raise CommandStopped(
-        f"no object {wanted!r} on the story; nothing was sent. The objects are: {names}"
+        f"no object {wanted!r} on the story; nothing was sent. The objects are: {_listed(cards)}"
     )
 
 
@@ -458,7 +455,7 @@ def run_redraw_prop(
         spine = run.spine(state.spine_id or "")
         card = find_prop(spine, prop)
         prop_id, name = str(card["prop_id"]), str(card.get("name") or card["prop_id"])
-        ref = prop_ref(prop_cards(spine), card)
+        ref = prop_to_type(prop_cards(spine), card)
         noted = {
             _note_key(str(n.get("text") or ""))
             for n in card.get("creator_notes") or []
@@ -917,7 +914,7 @@ def run_remove_prop(desk: Path, *, prop: str, out: Any = None) -> list[Path]:
         spine = run.spine(state.spine_id or "")
         card = find_prop(spine, prop)
         prop_id, name = str(card["prop_id"]), str(card.get("name") or card["prop_id"])
-        ref = prop_ref(prop_cards(spine), card)
+        ref = prop_to_type(prop_cards(spine), card)
         # A suggestion (the server's ``proposed``) was never drawn into any board, so the
         # server always allows its "no"; only a kept object is held by a drawn board.
         if not is_suggested(card) and _episode_has_drawn_board(desk, spine, ep):

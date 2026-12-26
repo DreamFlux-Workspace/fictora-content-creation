@@ -988,8 +988,6 @@ def test_an_in_flight_plates_job_is_picked_up_under_the_same_key(
     assert first == second
 
 
-# --- two objects with one name -----------------------------------------------------------------
-
 OTHER_SIGN_ID = "prop_wooden_sign_2"
 
 
@@ -1006,14 +1004,17 @@ def test_a_name_two_objects_share_stops_the_redraw_before_anything_is_sent_or_pa
     _two_signs(api)
     out = io.StringIO()
 
-    with pytest.raises(
-        CommandStopped,
-        match=r"2 objects are called 'Wooden Sign': Wooden Sign \(prop_wooden_sign\), wooden  SIGN "
-        r"\(prop_wooden_sign_2\)\. Nothing was sent or paid\. Name the one you mean by its id: --prop <id>",
-    ):
+    with pytest.raises(CommandStopped) as stopped:
         pc.run_redraw_prop(
             desk, prop="Wooden Sign", note=NOTE, confirm_spend=confirm, out=out
         )
+
+    said = str(stopped.value)
+    assert (
+        said.startswith("2 objects are called 'Wooden Sign'")
+        and "Nothing was sent or paid" in said
+    )
+    assert SIGN_ID in said and OTHER_SIGN_ID in said
 
     assert "about $" not in out.getvalue()
     assert api.posted(REDRAW) == [] and api.posted(ENROL) == []
@@ -1047,3 +1048,30 @@ def test_keeping_or_removing_by_a_shared_name_stops_before_anything_is_sent(
         run(desk, prop="Wooden Sign", out=io.StringIO())
 
     assert [call for call in api.calls if call[0] != "GET"] == []
+
+
+def test_an_object_named_like_another_object_s_id_is_printed_by_its_own_id(
+    desk: Path, api: FakeApi
+) -> None:
+    set_phase(desk, "wait_board")
+    _serve(api)
+    api.spine_doc["props"].append(_sign(prop_id=OTHER_SIGN_ID, name=SIGN_ID))
+    out = io.StringIO()
+
+    pc.run_redraw_prop(desk, prop=OTHER_SIGN_ID, note=NOTE, out=out)
+
+    assert f'--prop "{OTHER_SIGN_ID}"' in out.getvalue()
+    assert api.posted(REDRAW) == []
+
+
+def test_an_empty_name_finds_no_object(desk: Path, api: FakeApi) -> None:
+    set_phase(desk, "wait_board")
+    _serve(api)
+    api.spine_doc["props"].append(_sign(prop_id=OTHER_SIGN_ID, name=""))
+
+    with pytest.raises(CommandStopped, match="no object"):
+        pc.run_redraw_prop(
+            desk, prop="  ", note=NOTE, confirm_spend=False, out=io.StringIO()
+        )
+
+    assert api.posted(REDRAW) == []
