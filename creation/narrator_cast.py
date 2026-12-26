@@ -47,6 +47,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from creation.post.desk import one_character
+
 #: Words that name a narrator-type voice, case-insensitive.
 _NARRATOR_WORDS = re.compile(
     r"(?i)\b(?:narrator|narration|storyteller|story[- ]teller|inner[- ]voice|voice[- ]?over)\b"
@@ -229,13 +231,9 @@ def open_questions(
 
 
 def _find(spine: Mapping[str, Any], ref: str) -> Mapping[str, Any]:
-    wanted = ref.strip().casefold()
-    for card in _cards(spine):
-        if wanted in {
-            str(card.get("cast_id") or "").casefold(),
-            str(card.get("name") or "").strip().casefold(),
-        }:
-            return card
+    card = one_character(spine, ref)
+    if card is not None:
+        return card
     names = ", ".join(str(card.get("name")) for card in _cards(spine)) or "nobody"
     raise ValueError(f"{ref!r} is not in the cast ({names})")
 

@@ -41,8 +41,7 @@ def _take_voice(spine: Mapping[str, Any], who: str) -> str:
 
 LOOKUPS: list[tuple[str, Callable[[Mapping[str, Any], str], str]]] = [
     ("line --speaker", ec.resolve_speaker),
-    ("cast --look", lambda spine, who: str(cc.find_card(spine, who)["cast_id"])),
-    ("outfit --cast", lambda spine, who: str(cc.exit_card(spine, who)["cast_id"])),
+    ("cast --look, outfit --cast", lambda spine, who: str(cc.find_card(spine, who)["cast_id"])),
     ("voice --cast", lambda spine, who: str(find_cast(spine, who)["cast_id"])),
     ("edit-take --voice", _take_voice),
     ("look-note --on", ec._look_note_cast_id),

@@ -524,22 +524,24 @@ def look_patch(
 
 
 def find_card(spine: Mapping[str, Any], who: str) -> Mapping[str, Any]:
-    """The cast card named ``who`` (name or ``cast_id``, any case)."""
+    """The one cast card named ``who`` (name or ``cast_id``, any case).
 
-    wanted = who.strip().casefold()
-    cards = [
-        c
-        for c in spine.get("cast") or []
-        if isinstance(c, Mapping) and c.get("cast_id")
-    ]
-    for card in cards:
-        if wanted in {
-            str(card["cast_id"]).casefold(),
-            str(card.get("name") or "").casefold(),
-        }:
-            return card
-    names = ", ".join(f"{c.get('name')} ({c['cast_id']})" for c in cards)
-    raise ec.CommandStopped(f"no character {who!r} on the story; the cast is: {names}")
+    Raises
+    ------
+    CommandStopped
+        Nobody has that name or id, or several characters share the name.
+    """
+
+    card = ec.named_card(spine, who)
+    if card is not None:
+        return card
+    listed = (
+        ", ".join(f"{name} ({cid})" for cid, name in ec._cast_names(spine).items())
+        or "none"
+    )
+    raise ec.CommandStopped(
+        f"no character {who!r} on the story; nothing was sent. The cast is: {listed}"
+    )
 
 
 def _send_cast_patch(
@@ -1128,39 +1130,6 @@ def run_new_character(
 # --- A character who has left the story -------------------------------------------------------
 
 
-def exit_card(spine: Mapping[str, Any], who: str) -> Mapping[str, Any]:
-    """The one cast card ``who`` names: its cast id, or its name when no other card shares it.
-
-    Raises
-    ------
-    CommandStopped
-        No card has that name or id, or two or more cards share the name.
-    """
-
-    wanted = who.strip().casefold()
-    cards = [
-        c
-        for c in spine.get("cast") or []
-        if isinstance(c, Mapping) and c.get("cast_id")
-    ]
-    by_id = [c for c in cards if str(c["cast_id"]).casefold() == wanted]
-    if by_id:
-        return by_id[0]
-    named = [c for c in cards if str(c.get("name") or "").strip().casefold() == wanted]
-    if len(named) == 1:
-        return named[0]
-    if named:
-        ids = ", ".join(str(c["cast_id"]) for c in named)
-        raise ec.CommandStopped(
-            f"{len(named)} characters are called {who!r} ({ids}); nothing was sent. "
-            "Run again with the cast id of the one you mean: --cast <id>"
-        )
-    listed = ", ".join(f"{c.get('name')} ({c['cast_id']})" for c in cards) or "none"
-    raise ec.CommandStopped(
-        f"no character {who!r} on the story; nothing was sent. The cast is: {listed}"
-    )
-
-
 def run_cast_exit(
     desk: Path,
     *,
@@ -1436,7 +1405,6 @@ __all__ = [
     "STAGING_HELP",
     "declared_language",
     "english_show_pin",
-    "exit_card",
     "find_card",
     "language_code",
     "NEVER_REMOVE",

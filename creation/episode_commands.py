@@ -87,7 +87,7 @@ from creation.new_cast import new_cast_notice, newcomers_owing_pictures
 
 from creation.story_objects import new_objects, new_objects_notice, suggested_objects
 from creation.desk_media_urls import cast_plate_pairs, drawn_cast_rows
-from creation.post.desk import name_matches
+from creation.post.desk import one_character, which_one
 from creation.film_spend import cost_lines, read_kit_spend
 from creation.harness import stages_gated as stages
 from creation import line_fit
@@ -2081,6 +2081,33 @@ def resolve_line_id(spine: Mapping[str, Any], ref: str, *, episode: int) -> str:
     )
 
 
+def named_card(spine: Mapping[str, Any], who: str) -> dict[str, Any] | None:
+    """The one cast card ``who`` names (a cast id or a name), or ``None``.
+
+    Parameters
+    ----------
+    spine
+        Spine JSON.
+    who
+        What the operator typed.
+
+    Returns
+    -------
+    dict[str, Any] | None
+        The card (:func:`creation.post.desk.one_character`).
+
+    Raises
+    ------
+    CommandStopped
+        Several characters match: it lists them and asks which one.
+    """
+
+    try:
+        return one_character(spine, who)
+    except ValueError as exc:
+        raise CommandStopped(str(exc)) from None
+
+
 def resolve_speaker(spine: Mapping[str, Any], who: str) -> str:
     """Turn ``--speaker`` (a cast name or id) into a cast id already on the story.
 
@@ -2097,10 +2124,10 @@ def resolve_speaker(spine: Mapping[str, Any], who: str) -> str:
         The cast id.
     """
 
+    card = named_card(spine, who)
+    if card is not None:
+        return str(card["cast_id"])
     names = _cast_names(spine)
-    for cast_id, name in names.items():
-        if name_matches(cast_id, name, who.strip()):
-            return cast_id
     cast = ", ".join(f"{name} ({cast_id})" for cast_id, name in names.items()) or "none"
     raise CommandStopped(
         f"no cast member {who!r} on this story; the cast is: {cast}. {NEW_VOICE_HINT}"
@@ -4705,9 +4732,12 @@ def _look_note_cast_id(spine: Mapping[str, Any], who: str) -> str:
         for cast_id, name in names.items()
         if name.casefold() == wanted or name.split()[0].casefold() == wanted
     ]
-    if len(matches) != 1:
+    if len(matches) > 1:
+        cards = [c for c in spine.get("cast") or [] if c.get("cast_id") in matches]
+        raise CommandStopped(which_one(cards, who.strip()))
+    if not matches:
         raise CommandStopped(
-            f"--on {who!r} names {'nobody' if not matches else 'more than one person'} in this story; "
+            f"--on {who!r} names nobody in this story; "
             f"the cast is: {', '.join(names.values()) or 'none'}"
         )
     return matches[0]
@@ -5192,21 +5222,14 @@ def run_inner_voice(
                 f"keep each one (fictora-produce voice --desk {desk} --list)."
             )
         if adding:
-            wanted = str(cast).strip().lower()
-            speaker = next(
-                (
-                    cid
-                    for cid, name in names.items()
-                    if wanted in {cid.lower(), name.lower()}
-                ),
-                None,
-            )
-            if speaker is None:
+            thinker = named_card(spine, str(cast))
+            if thinker is None:
                 listed = ", ".join(f"{n} ({cid})" for cid, n in names.items()) or "none"
                 raise CommandStopped(
                     f"no cast member {cast!r} on this story; the cast is: {listed}. A thought goes on the "
                     "character who thinks it, someone already in the cast"
                 )
+            speaker = str(thinker["cast_id"])
             try:
                 new, added = inner_voice.add_cue(
                     cues,
@@ -6622,16 +6645,7 @@ def run_plate_note(
             for card in spine.get("cast") or []
             if isinstance(card, Mapping) and card.get("cast_id")
         ]
-        card = next(
-            (
-                c
-                for c in everyone
-                if name_matches(
-                    str(c["cast_id"]), str(c.get("name") or ""), cast.strip()
-                )
-            ),
-            None,
-        )
+        card = named_card(spine, cast)
         if card is None:
             names = ", ".join(f"{c.get('name')} ({c['cast_id']})" for c in everyone)
             raise CommandStopped(
@@ -6876,16 +6890,7 @@ def run_redraw_plate_with_note(
             if isinstance(card, Mapping) and card.get("cast_id")
         ]
         cards = drawn_cast_rows(spine)
-        named = next(
-            (
-                c
-                for c in everyone
-                if name_matches(
-                    str(c["cast_id"]), str(c.get("name") or ""), cast.strip()
-                )
-            ),
-            None,
-        )
+        named = named_card(spine, cast)
         if named is None:
             names = ", ".join(f"{c.get('name')} ({c['cast_id']})" for c in everyone)
             raise CommandStopped(
@@ -6927,7 +6932,7 @@ def run_redraw_plate_with_note(
             note=note,
             outfit=outfit,
             rerun=(
-                f'fictora-produce redraw-plate --desk {desk} --cast "{name}" --note "{note}"'
+                f'fictora-produce redraw-plate --desk {desk} --cast "{cast}" --note "{note}"'
                 + (" --fresh" if fresh else "")
             ),
             out=out,
@@ -9730,6 +9735,7 @@ __all__ = [
     "memory_body",
     "parse_assignment",
     "resolve_line_id",
+    "named_card",
     "resolve_speaker",
     "run_arc_list",
     "run_arc_pick",

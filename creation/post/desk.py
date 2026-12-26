@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -238,10 +238,82 @@ def name_matches(card_id: str, card_name: str, wanted: str) -> bool:
     return (
         wanted in {card_id, card_name}
         or wanted.casefold() in {card_id.casefold(), *names}
-        or key in {cast_slug(card_id), _slug(card_name)}
+        # A Japanese or Korean name has no slug, and two empty slugs are not a match.
         or bool(key)
-        and key in names
+        and key in {cast_slug(card_id), *names}
     )
+
+
+def which_one(cards: Sequence[Mapping[str, Any]], wanted: str) -> str:
+    """The question a command stops with when what the operator typed fits several characters.
+
+    Parameters
+    ----------
+    cards
+        The cast cards it fits.
+    wanted
+        What the operator typed.
+
+    Returns
+    -------
+    str
+        Each character's cast id, name and role, and how to name the one they mean.
+    """
+
+    listed = "\n".join(
+        f"  {c['cast_id']}: "
+        + ", ".join(str(c[k]) for k in ("name", "role") if c.get(k))
+        for c in cards
+    )
+    return (
+        f"{len(cards)} characters match {wanted!r}, and nothing was sent for them. Which one do you mean?\n{listed}\n"
+        f"Run the command again with the cast id in place of the name, for example {cards[0]['cast_id']}."
+    )
+
+
+def one_character(spine: Mapping[str, Any], wanted: str) -> dict[str, Any] | None:
+    """The one character ``wanted`` names, never the first of several.
+
+    A cast id names its character even when someone else's name reads like it,
+    then a whole name, then a reading or slug (:func:`name_matches`).
+
+    Parameters
+    ----------
+    spine
+        Spine JSON.
+    wanted
+        A ``cast_id``, a name, or a slug of either.
+
+    Returns
+    -------
+    dict[str, Any] | None
+        The cast card; ``None`` when nobody matches.
+
+    Raises
+    ------
+    ValueError
+        Several characters match: :func:`which_one`.
+    """
+
+    wanted = wanted.strip()
+    key = wanted.casefold()
+    cards = [
+        c
+        for c in spine.get("cast") or []
+        if isinstance(c, Mapping) and c.get("cast_id")
+    ]
+    found = (
+        [c for c in cards if str(c["cast_id"]).casefold() == key]
+        or [c for c in cards if str(c.get("name") or "").strip().casefold() == key]
+        or [
+            c
+            for c in cards
+            if name_matches(str(c["cast_id"]), str(c.get("name") or ""), wanted)
+        ]
+    )
+    if len(found) > 1:
+        raise ValueError(which_one(found, wanted))
+    return dict(found[0]) if found else None
 
 
 def find_cast(spine: Mapping[str, Any], wanted: str) -> dict[str, Any]:
@@ -253,14 +325,13 @@ def find_cast(spine: Mapping[str, Any], wanted: str) -> dict[str, Any]:
     Raises
     ------
     ValueError
-        When nobody matches; the message lists the cast.
+        When nobody matches, or several characters do; the message lists them.
     """
 
+    card = one_character(spine, wanted)
+    if card is not None:
+        return card
     cards = [card for card in spine.get("cast") or [] if isinstance(card, Mapping)]
-    for card in cards:
-        cid, name = str(card.get("cast_id") or ""), str(card.get("name") or "")
-        if name_matches(cid, name, wanted):
-            return dict(card)
     names = (
         ", ".join(f"{c.get('cast_id')} ({c.get('name')})" for c in cards) or "nobody"
     )
