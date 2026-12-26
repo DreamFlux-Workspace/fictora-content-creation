@@ -44,6 +44,34 @@ def _cards(spine: Mapping[str, Any]) -> list[Mapping[str, Any]]:
     ]
 
 
+def prop_name_key(name: Any) -> str:
+    """An object's name as ``--prop`` matches it: spacing and case ignored, every letter kept."""
+
+    return " ".join(str(name or "").split()).casefold()
+
+
+def props_matching(
+    cards: list[Mapping[str, Any]], wanted: Any
+) -> list[Mapping[str, Any]]:
+    """The objects ``--prop wanted`` finds: the one with that ``prop_id``, else every object with that name."""
+
+    wanted = str(wanted or "").strip()
+    by_id = [card for card in cards if str(card["prop_id"]) == wanted]
+    key = prop_name_key(wanted)
+    return by_id or [
+        card for card in cards if key and prop_name_key(card.get("name")) == key
+    ]
+
+
+def prop_to_type(cards: list[Mapping[str, Any]], card: Mapping[str, Any]) -> str:
+    """What a printed command passes as ``--prop``: the name when it finds only this object, else the ``prop_id``."""
+
+    name = str(card.get("name") or "")
+    found = props_matching(cards, name)
+    alone = len(found) == 1 and str(found[0]["prop_id"]) == str(card["prop_id"])
+    return name if alone else str(card["prop_id"])
+
+
 def is_suggested(card: Mapping[str, Any]) -> bool:
     """Whether the server only suggested this object and is waiting for the human's yes (``proposed``)."""
 
@@ -367,19 +395,24 @@ def owed_digest(ids: Collection[str], *, attempt: int = 0) -> str:
 
 def new_objects(
     before: Mapping[str, Any], after: Mapping[str, Any]
-) -> list[tuple[str, str]]:
+) -> list[tuple[str, str, str]]:
     """The story objects ``after`` has that ``before`` did not, in card order."""
 
     known = {str(card["prop_id"]) for card in _cards(before)}
+    cards = _cards(after)
     return [
-        (str(card["prop_id"]), str(card.get("name") or card["prop_id"]))
-        for card in _cards(after)
+        (
+            str(card["prop_id"]),
+            str(card.get("name") or card["prop_id"]),
+            prop_to_type(cards, card),
+        )
+        for card in cards
         if str(card["prop_id"]) not in known
     ]
 
 
 def new_objects_notice(
-    found: list[tuple[str, str]],
+    found: list[tuple[str, str, str]],
     *,
     suggested: Collection[str] = (),
     desk: str = "D",
@@ -389,7 +422,7 @@ def new_objects_notice(
     Parameters
     ----------
     found
-        ``(prop_id, name)`` of each new object (:func:`new_objects`).
+        ``(prop_id, name, ref)`` of each new object (:func:`new_objects`); ``ref`` goes in printed commands.
     suggested
         The ``prop_id`` s the server only suggested (``proposed``): nothing is
         drawn or paid for them until the human says yes.
@@ -398,13 +431,13 @@ def new_objects_notice(
     """
 
     lines: list[str] = []
-    for prop_id, name in found:
+    for prop_id, name, ref in found:
         if prop_id in suggested:
             lines.append(
                 f"story object suggested: {name} ({prop_id}). Nothing is drawn or paid unless the human "
-                f'says yes. Keep it: `fictora-produce keep-prop --desk {desk} --prop "{name}"` (free; the '
+                f'says yes. Keep it: `fictora-produce keep-prop --desk {desk} --prop "{ref}"` (free; the '
                 f"server then draws its picture once). Not needed: "
-                f'`fictora-produce remove-prop --desk {desk} --prop "{name}"` (free). Left alone, boards draw '
+                f'`fictora-produce remove-prop --desk {desk} --prop "{ref}"` (free). Left alone, boards draw '
                 "it from the story's words."
             )
         else:
@@ -431,6 +464,9 @@ __all__ = [
     "owed_pictures",
     "picture_state",
     "prop_cards",
+    "prop_name_key",
+    "prop_to_type",
+    "props_matching",
     "server_objects_owed",
     "suggested_objects",
     "waiting_suggestions_text",

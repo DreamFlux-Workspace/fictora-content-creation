@@ -67,6 +67,8 @@ from creation.story_objects import (
     owed_pictures,
     picture_state,
     prop_cards,
+    prop_to_type,
+    props_matching,
     waiting_suggestions_text,
 )
 
@@ -119,8 +121,12 @@ PICTURE_DEADLINE_SECONDS = 900.0
 # --- Shared ------------------------------------------------------------------------------------
 
 
+def _listed(cards: list[Mapping[str, Any]]) -> str:
+    return ", ".join(f"{card.get('name')} ({card['prop_id']})" for card in cards)
+
+
 def find_prop(spine: Mapping[str, Any], wanted: str) -> Mapping[str, Any]:
-    """The object named ``wanted`` (its name, any case, or its ``prop_id``).
+    """The object ``wanted`` names: its ``prop_id``, else the one object with that name (any case or spacing).
 
     Parameters
     ----------
@@ -137,23 +143,24 @@ def find_prop(spine: Mapping[str, Any], wanted: str) -> Mapping[str, Any]:
     Raises
     ------
     CommandStopped
-        No such object: the message lists every object's name and id.
+        No such object, or two objects share the name: the message lists the objects and their ids.
     """
 
     cards = prop_cards(spine)
-    key = " ".join(wanted.split()).casefold()
-    for card in cards:
-        if str(card["prop_id"]) == wanted.strip() or (
-            " ".join(str(card.get("name") or "").split()).casefold() == key
-        ):
-            return card
+    named = props_matching(cards, wanted)
+    if len(named) == 1:
+        return named[0]
+    if named:
+        raise CommandStopped(
+            f"{len(named)} objects are called {wanted!r}: {_listed(named)}. Nothing was sent or paid. "
+            "Name the one you mean by its id: --prop <id>"
+        )
     if not cards:
         raise CommandStopped(
             "this story has no objects yet (the server gives objects a picture when an episode is written)"
         )
-    names = ", ".join(f"{c.get('name')} ({c['prop_id']})" for c in cards)
     raise CommandStopped(
-        f"no object {wanted!r} on the story; nothing was sent. The objects are: {names}"
+        f"no object {wanted!r} on the story; nothing was sent. The objects are: {_listed(cards)}"
     )
 
 
@@ -448,6 +455,7 @@ def run_redraw_prop(
         spine = run.spine(state.spine_id or "")
         card = find_prop(spine, prop)
         prop_id, name = str(card["prop_id"]), str(card.get("name") or card["prop_id"])
+        ref = prop_to_type(prop_cards(spine), card)
         noted = {
             _note_key(str(n.get("text") or ""))
             for n in card.get("creator_notes") or []
@@ -505,7 +513,7 @@ def run_redraw_prop(
                     episode=ep,
                     what=what,
                     usd=usd,
-                    command=f'fictora-produce redraw-prop --desk {desk} --prop "{name}" --note "{note}"{flag}',
+                    command=f'fictora-produce redraw-prop --desk {desk} --prop "{ref}" --note "{note}"{flag}',
                     again=confirm_spend,
                 ),
                 file=out,
@@ -906,13 +914,14 @@ def run_remove_prop(desk: Path, *, prop: str, out: Any = None) -> list[Path]:
         spine = run.spine(state.spine_id or "")
         card = find_prop(spine, prop)
         prop_id, name = str(card["prop_id"]), str(card.get("name") or card["prop_id"])
+        ref = prop_to_type(prop_cards(spine), card)
         # A suggestion (the server's ``proposed``) was never drawn into any board, so the
         # server always allows its "no"; only a kept object is held by a drawn board.
         if not is_suggested(card) and _episode_has_drawn_board(desk, spine, ep):
             raise CommandStopped(
                 f"episode {ep} already has a drawn board, so {name} stays on the story (the boards were "
                 "drawn with it). Nothing was sent. If it is wrong, redraw it instead: "
-                f'fictora-produce redraw-prop --desk {desk} --prop "{name}" --note "what is wrong"'
+                f'fictora-produce redraw-prop --desk {desk} --prop "{ref}" --note "what is wrong"'
             )
         status, answer = run.delete_optional(
             f"/v1/spines/{state.spine_id}/props/{quote(prop_id, safe='')}",
@@ -924,7 +933,7 @@ def run_remove_prop(desk: Path, *, prop: str, out: Any = None) -> list[Path]:
             raise CommandStopped(
                 f"{name} is already on a drawn board, so it can't be removed (the board was drawn with it). "
                 "Nothing changed. If it is wrong, redraw it instead: "
-                f'fictora-produce redraw-prop --desk {desk} --prop "{name}" --note "what is wrong"'
+                f'fictora-produce redraw-prop --desk {desk} --prop "{ref}" --note "what is wrong"'
             )
         if status == 404 and code == "prop_not_found":
             raise CommandStopped(
