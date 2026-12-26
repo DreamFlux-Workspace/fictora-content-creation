@@ -489,3 +489,18 @@ def _no_server_cover_by_default(
 
     monkeypatch.setattr("creation.post.finish.fetch_episode_cover", offline)
     monkeypatch.setattr(episode_cover, "fetch_episode_cover", offline)
+
+
+def serve_story(
+    monkeypatch: pytest.MonkeyPatch, story: Any = lambda: json.loads(json.dumps(SPINE))
+) -> None:
+    """``open_api`` reads ``story()`` as the server's current story (the post tests' own by default)."""
+
+    from types import SimpleNamespace
+
+    from creation.post import desk
+
+    run = SimpleNamespace(
+        spine=lambda _id: story(), client=SimpleNamespace(close=lambda: None)
+    )
+    monkeypatch.setattr(desk, "open_api", lambda *_a, **_k: run)

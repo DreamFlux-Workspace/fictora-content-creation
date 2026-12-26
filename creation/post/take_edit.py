@@ -252,9 +252,29 @@ def _saved_note(path: Path) -> Mapping[str, Any] | None:
     return payload if isinstance(payload, Mapping) else None
 
 
-def parse_voice(
-    raw: str, *, desk: Path, spine: Mapping[str, Any] | None
-) -> tuple[str, Any]:
+def _current_story(desk: Path) -> dict[str, Any]:
+    """The story as the server holds it now: the desk's copy can miss a newer character with the same name."""
+
+    from creation.post import desk as post_desk
+
+    try:
+        run = post_desk.open_api(desk, 1)
+        try:
+            spine = post_desk.spine_body(run.spine(post_desk.spine_id(desk)))
+        finally:
+            run.client.close()
+    except (SystemExit, httpx.HTTPError, OSError, ValueError) as exc:
+        raise TakeEditStop(
+            f"the story could not be read from the server, so nobody was looked up ({exc}). {NOTHING_CHANGED}"
+        ) from None
+    if not spine.get("cast"):
+        raise TakeEditStop(
+            f"the story could not be read from the server: it came back with no characters. {NOTHING_CHANGED}"
+        )
+    return spine
+
+
+def parse_voice(raw: str, *, desk: Path, spine: Mapping[str, Any]) -> tuple[str, Any]:
     """One ``--voice`` value: ``("dub", line)`` for ``FILE@SECONDS[@DB]``, ``("revoice", (cast_id, name))`` otherwise.
 
     A dub line is a file ``voice-line`` made: the server already holds it, and
@@ -268,8 +288,6 @@ def parse_voice(
             raise TakeEditStop(
                 "--voice needs a character to re-voice, or FILE@SECONDS for one line"
             )
-        if spine is None:
-            return "revoice", (wanted, wanted)
         from creation.post.desk import find_cast
 
         try:
@@ -326,7 +344,6 @@ def parse_cue(raw: str, *, desk: Path) -> dict[str, Any]:
 def build_request(
     *,
     desk: Path,
-    episode: int,
     mutes: Sequence[str] = (),
     voices: Sequence[str] = (),
     cues: Sequence[str] = (),
@@ -338,12 +355,7 @@ def build_request(
 
     request = TakeEditRequest()
     request.mutes = [parse_mute(raw) for raw in mutes]
-    spine: Mapping[str, Any] | None = None
-    if any("@" not in raw for raw in voices):
-        from creation.post.desk import saved_spine
-
-        found = saved_spine(desk, episode)
-        spine = found[0] if found else None
+    spine = _current_story(desk) if any("@" not in raw for raw in voices) else {}
     for raw in voices:
         kind, value = parse_voice(raw, desk=desk, spine=spine)
         if kind == "dub":

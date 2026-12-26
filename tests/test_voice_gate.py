@@ -784,7 +784,7 @@ def _says_the_wait(text: str, desk: Path) -> None:
     assert "Nothing was filmed or charged." in lines
     assert lines.index("  - Emily") < lines.index("  - Rebecca")
     assert f"fictora-produce voice --desk {desk} --keep-all --heard" in text
-    assert f'fictora-produce voice --desk {desk} --cast "Emily" --audition' in text
+    assert f'fictora-produce voice --desk {desk} --cast "cast_emily" --audition' in text
     assert "Then film again." in lines
     assert "Traceback" not in text and "details {" not in text
 

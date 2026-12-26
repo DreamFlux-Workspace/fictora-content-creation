@@ -2393,7 +2393,9 @@ def run_step(
                 else [str(row["cast_id"]) for row in drawn_cast_rows(spine)],
             )
             if missing:
-                stop = cast_stop_message(missing, enrolment.terminal, desk=str(desk))
+                stop = cast_stop_message(
+                    missing, enrolment.terminal, spine=spine, desk=str(desk)
+                )
                 _note(ep_dir, stop)
                 return StepResult(state.phase, stop, ())
             state.phase = "wait_plates"

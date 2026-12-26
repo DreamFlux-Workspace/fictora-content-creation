@@ -22,6 +22,8 @@ from __future__ import annotations
 import re
 from typing import Any, Iterable, Mapping
 
+from creation.post.desk import name_to_type
+
 #: The override flag on ``line`` for a human who truly wants the character left with no lines.
 STRAND_FLAG = "--strand-voice"
 
@@ -277,7 +279,12 @@ def unlooked_unused_cast_ids(spine: Mapping[str, Any]) -> frozenset[str]:
 
 
 def strand_refusal(
-    stranded: list[tuple[str, str]], *, desk: Any, episode: int, what: str
+    stranded: list[tuple[str, str]],
+    *,
+    spine: Mapping[str, Any],
+    desk: Any,
+    episode: int,
+    what: str,
 ) -> str:
     """The plain-words stop for a line edit that would leave a heard-only character with no lines.
 
@@ -285,6 +292,8 @@ def strand_refusal(
     ----------
     stranded
         :func:`voices_left_without_lines`.
+    spine
+        The story they are in.
     desk
         Series desk (for the commands to paste).
     episode
@@ -299,7 +308,7 @@ def strand_refusal(
     """
 
     who = ", ".join(f"{name} ({cast_id})" for cast_id, name in stranded)
-    name = stranded[0][1]
+    cast_id, name = stranded[0]
     return (
         f"nothing was sent: {what} leaves {who} with no lines. They are only heard, so they have no look; "
         "with no lines they stay in the cast with no look (no command removes a character), and the server "
@@ -307,7 +316,7 @@ def strand_refusal(
         "required`), even a take they are not in. Pick one:\n"
         "  - keep the line (drop --remove, or leave the speaker as it is);\n"
         f"  - give them another line in the same command: `line --desk {desk} --episode {episode} --remove ... "
-        f'--add --beat N --speaker "{name}" --text "..." --off-screen`;\n'
+        f'--add --beat N --speaker "{name_to_type(spine, cast_id)}" --text "..." --off-screen`;\n'
         "  - if it was a character's own thought, put it on that character with "
         f'`inner-voice --desk {desk} --episode {episode} --cast NAME --text "..." --at S` '
         f"(no cast place); {name} still stays in the cast, so removing their line still needs {STRAND_FLAG}.\n"
@@ -392,9 +401,9 @@ def stranded_preflight(
             "nothing to do. Only an older deploy refuses the whole film request "
             f"(`422 spine_reuse_invalid: cast.{cast_id}.visual_brief is required`, nothing charged)."
         )
-    name = found[0][1]
+    typed = name_to_type(spine, found[0][0])
     lines.append(
-        f'info: to hear them again, give them a line: `line --desk {desk} --episode {episode} --add --beat N --speaker "{name}" '
+        f'info: to hear them again, give them a line: `line --desk {desk} --episode {episode} --add --beat N --speaker "{typed}" '
         '--text "..." --off-screen`. No command removes a character.'
     )
     return lines
@@ -423,11 +432,12 @@ def explain_film_refusal(
         return None
     cast_id = found.group(1)
     name = _names(spine or {}).get(cast_id, cast_id)
+    typed = name_to_type(spine or {}, cast_id)
     return (
         f"The server refused to film (nothing was filmed or charged): {name} ({cast_id}) has no look (visual "
         "brief). This happens to a character who was only heard and lost their last line: the server then "
         "counts them as drawn and needs a look for the whole request, even a take they are not in. Fix: give "
-        f'{name} a line back (`line --add --beat N --speaker "{name}" --text "..." --off-screen`), then film '
+        f'{name} a line back (`line --add --beat N --speaker "{typed}" --text "..." --off-screen`), then film '
         "again. fictora-drama #517 films without such a character; this refusal means the deploy is older than "
         "#517: tell engineering. Do not work around it with raw HTTP."
     )

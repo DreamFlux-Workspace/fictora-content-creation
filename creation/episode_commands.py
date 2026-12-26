@@ -87,7 +87,7 @@ from creation.new_cast import new_cast_notice, newcomers_owing_pictures
 
 from creation.story_objects import new_objects, new_objects_notice, suggested_objects
 from creation.desk_media_urls import cast_plate_pairs, drawn_cast_rows
-from creation.post.desk import name_matches
+from creation.post.desk import one_character
 from creation.film_spend import cost_lines, read_kit_spend
 from creation.harness import stages_gated as stages
 from creation import line_fit
@@ -2081,6 +2081,90 @@ def resolve_line_id(spine: Mapping[str, Any], ref: str, *, episode: int) -> str:
     )
 
 
+#: The next step for a new character's name that people in the story already have.
+NAME_IN_USE = (
+    "To give one of them the line, run `line --add` with --speaker and their cast id. "
+    "For someone new, use another name."
+)
+
+
+def already_in_cast(name: str, card: Mapping[str, Any]) -> str:
+    """The stop for a new character whose name already finds ``card``."""
+
+    return (
+        f"{name!r} is already in the cast, as {card.get('name')} ({card['cast_id']}): give them the line with "
+        f"--speaker {card['cast_id']}, or use another name for someone new. Nothing was sent."
+    )
+
+
+def named_card(
+    spine: Mapping[str, Any],
+    who: str,
+    *,
+    by_first_name: bool = False,
+    then: str | None = None,
+) -> dict[str, Any] | None:
+    """The one cast card ``who`` names (a cast id or a name), or ``None``.
+
+    Parameters
+    ----------
+    spine
+        Spine JSON.
+    who
+        What the operator typed.
+    by_first_name, then
+        As :func:`creation.post.desk.one_character` takes them.
+
+    Returns
+    -------
+    dict[str, Any] | None
+        The card (:func:`creation.post.desk.one_character`).
+
+    Raises
+    ------
+    CommandStopped
+        Several characters match: it lists them and asks which one.
+    """
+
+    try:
+        return one_character(spine, who, by_first_name=by_first_name, then=then)
+    except ValueError as exc:
+        raise CommandStopped(str(exc)) from None
+
+
+def find_card(spine: Mapping[str, Any], who: str) -> dict[str, Any]:
+    """The one cast card ``who`` names (:func:`named_card`), or stop listing the cast.
+
+    Parameters
+    ----------
+    spine
+        Spine JSON.
+    who
+        What the operator typed.
+
+    Returns
+    -------
+    dict[str, Any]
+        The card.
+
+    Raises
+    ------
+    CommandStopped
+        Nobody has that name or id, or several characters match.
+    """
+
+    card = named_card(spine, who)
+    if card is not None:
+        return card
+    listed = (
+        ", ".join(f"{name} ({cid})" for cid, name in _cast_names(spine).items())
+        or "none"
+    )
+    raise CommandStopped(
+        f"no character {who!r} on the story, and nothing was sent; the cast is: {listed}"
+    )
+
+
 def resolve_speaker(spine: Mapping[str, Any], who: str) -> str:
     """Turn ``--speaker`` (a cast name or id) into a cast id already on the story.
 
@@ -2097,10 +2181,10 @@ def resolve_speaker(spine: Mapping[str, Any], who: str) -> str:
         The cast id.
     """
 
+    card = named_card(spine, who)
+    if card is not None:
+        return str(card["cast_id"])
     names = _cast_names(spine)
-    for cast_id, name in names.items():
-        if name_matches(cast_id, name, who.strip()):
-            return cast_id
     cast = ", ".join(f"{name} ({cast_id})" for cast_id, name in names.items()) or "none"
     raise CommandStopped(
         f"no cast member {who!r} on this story; the cast is: {cast}. {NEW_VOICE_HINT}"
@@ -2800,18 +2884,9 @@ def build_line_add_remove_patch(
             raise CommandStopped(
                 f"--new-voice {new_voice!r} speaks the added line; drop --speaker {speaker!r}"
             )
-        taken = next(
-            (
-                cid
-                for cid, name in names.items()
-                if name.strip().lower() == new_voice.strip().lower()
-            ),
-            None,
-        )
+        taken = named_card(spine, new_voice, then=NAME_IN_USE)
         if taken is not None:
-            raise CommandStopped(
-                f"{new_voice!r} is already in the cast ({taken}): give them the line with --speaker"
-            )
+            raise CommandStopped(already_in_cast(new_voice, taken))
         cast_id = voice_cast_id(new_voice)
         card: dict[str, Any] = {
             "cast_id": cast_id,
@@ -3296,7 +3371,9 @@ def new_voice_narrator_answer(
         heard = ask(narrator_question(new_voice)).strip().casefold() in {"y", "yes"}
     else:
         raise NarratorQuestionOpen(
-            stop_message([new_voice], rerun="your `line` command again, with")
+            stop_message(
+                [(new_voice, new_voice)], rerun="your `line` command again, with"
+            )
         )
     if not heard:
         raise CommandStopped(
@@ -3496,7 +3573,7 @@ def run_line(
                 ],
             )
             _guard_strand(
-                stranded, strand_voice=strand_voice, desk=desk, episode=episode,
+                stranded, spine=spine, strand_voice=strand_voice, desk=desk, episode=episode,
                 what="removing " + ", ".join(patch.get("remove_dialogue_line_ids") or []),
                 changed=changed, out=out,
             )  # fmt: skip
@@ -3858,6 +3935,7 @@ def run_shout(
 def _guard_strand(
     stranded: list[tuple[str, str]],
     *,
+    spine: Mapping[str, Any],
     strand_voice: bool,
     desk: Path,
     episode: int,
@@ -3874,7 +3952,7 @@ def _guard_strand(
         return
     if not strand_voice:
         raise CommandStopped(
-            strand_refusal(stranded, desk=desk, episode=episode, what=what)
+            strand_refusal(stranded, spine=spine, desk=desk, episode=episode, what=what)
         )
     warning = strand_override_note(stranded)
     print(warning, file=out)
@@ -4042,7 +4120,7 @@ def run_edit(
         if moved:
             _guard_strand(
                 voices_left_without_lines(spine, speakers=moved),
-                strand_voice=strand_voice, desk=desk, episode=episode,
+                spine=spine, strand_voice=strand_voice, desk=desk, episode=episode,
                 what="giving " + ", ".join(moved) + " to another speaker", changed=changed, out=out,
             )  # fmt: skip
         return patch, changed, what
@@ -4696,21 +4774,13 @@ def run_look_frame(
 def _look_note_cast_id(spine: Mapping[str, Any], who: str) -> str:
     """Resolve ``--on`` (a cast id, a full name or a first name) to one cast id, or stop naming the cast."""
 
-    names = _cast_names(spine)
-    wanted = who.strip().casefold()
-    if who.strip() in names:
-        return who.strip()
-    matches = [
-        cast_id
-        for cast_id, name in names.items()
-        if name.casefold() == wanted or name.split()[0].casefold() == wanted
-    ]
-    if len(matches) != 1:
-        raise CommandStopped(
-            f"--on {who!r} names {'nobody' if not matches else 'more than one person'} in this story; "
-            f"the cast is: {', '.join(names.values()) or 'none'}"
-        )
-    return matches[0]
+    card = named_card(spine, who, by_first_name=True)
+    if card is not None:
+        return str(card["cast_id"])
+    raise CommandStopped(
+        f"--on {who!r} names nobody in this story; "
+        f"the cast is: {', '.join(_cast_names(spine).values()) or 'none'}"
+    )
 
 
 def look_note_scope(note: Mapping[str, Any], spine: Mapping[str, Any]) -> str:
@@ -5192,21 +5262,14 @@ def run_inner_voice(
                 f"keep each one (fictora-produce voice --desk {desk} --list)."
             )
         if adding:
-            wanted = str(cast).strip().lower()
-            speaker = next(
-                (
-                    cid
-                    for cid, name in names.items()
-                    if wanted in {cid.lower(), name.lower()}
-                ),
-                None,
-            )
-            if speaker is None:
+            thinker = named_card(spine, str(cast))
+            if thinker is None:
                 listed = ", ".join(f"{n} ({cid})" for cid, n in names.items()) or "none"
                 raise CommandStopped(
                     f"no cast member {cast!r} on this story; the cast is: {listed}. A thought goes on the "
                     "character who thinks it, someone already in the cast"
                 )
+            speaker = str(thinker["cast_id"])
             try:
                 new, added = inner_voice.add_cue(
                     cues,
@@ -6617,26 +6680,7 @@ def run_plate_note(
     desk, state, run = _desk_session(desk)
     try:
         spine = run.spine(state.spine_id or "")
-        everyone = [
-            card
-            for card in spine.get("cast") or []
-            if isinstance(card, Mapping) and card.get("cast_id")
-        ]
-        card = next(
-            (
-                c
-                for c in everyone
-                if name_matches(
-                    str(c["cast_id"]), str(c.get("name") or ""), cast.strip()
-                )
-            ),
-            None,
-        )
-        if card is None:
-            names = ", ".join(f"{c.get('name')} ({c['cast_id']})" for c in everyone)
-            raise CommandStopped(
-                f"no character {cast!r} on the story; the cast is: {names}"
-            )
+        card = find_card(spine, cast)
         cast_id = str(card["cast_id"])
         if remove is not None:
             ids = [
@@ -6870,27 +6914,8 @@ def run_redraw_plate_with_note(
     folder, ep = _plates_home(desk)
     try:
         spine = run.spine(state.spine_id or "")
-        everyone = [
-            card
-            for card in spine.get("cast") or []
-            if isinstance(card, Mapping) and card.get("cast_id")
-        ]
         cards = drawn_cast_rows(spine)
-        named = next(
-            (
-                c
-                for c in everyone
-                if name_matches(
-                    str(c["cast_id"]), str(c.get("name") or ""), cast.strip()
-                )
-            ),
-            None,
-        )
-        if named is None:
-            names = ", ".join(f"{c.get('name')} ({c['cast_id']})" for c in everyone)
-            raise CommandStopped(
-                f"no character {cast!r} on the story; the cast is: {names}"
-            )
+        named = find_card(spine, cast)
         _refuse_voice_only(named)
         index, card = next(
             (i, c)
@@ -6927,7 +6952,7 @@ def run_redraw_plate_with_note(
             note=note,
             outfit=outfit,
             rerun=(
-                f'fictora-produce redraw-plate --desk {desk} --cast "{name}" --note "{note}"'
+                f'fictora-produce redraw-plate --desk {desk} --cast "{cast}" --note "{note}"'
                 + (" --fresh" if fresh else "")
             ),
             out=out,
@@ -9730,6 +9755,8 @@ __all__ = [
     "memory_body",
     "parse_assignment",
     "resolve_line_id",
+    "find_card",
+    "named_card",
     "resolve_speaker",
     "run_arc_list",
     "run_arc_pick",

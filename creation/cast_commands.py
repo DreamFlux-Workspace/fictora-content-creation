@@ -66,6 +66,7 @@ from creation.captions import is_english
 from creation.cli_text import TextArgError, text_or_file
 from creation.desk_media_urls import drawn_cast_rows
 from creation.orchestrate import save_spine_snapshot
+from creation.post.desk import name_to_type
 from creation.spine_view import episode_id_for
 
 #: A look that names no expression, gaze or posture gets these (printed with the change).
@@ -523,25 +524,6 @@ def look_patch(
     return patch, changed
 
 
-def find_card(spine: Mapping[str, Any], who: str) -> Mapping[str, Any]:
-    """The cast card named ``who`` (name or ``cast_id``, any case)."""
-
-    wanted = who.strip().casefold()
-    cards = [
-        c
-        for c in spine.get("cast") or []
-        if isinstance(c, Mapping) and c.get("cast_id")
-    ]
-    for card in cards:
-        if wanted in {
-            str(card["cast_id"]).casefold(),
-            str(card.get("name") or "").casefold(),
-        }:
-            return card
-    names = ", ".join(f"{c.get('name')} ({c['cast_id']})" for c in cards)
-    raise ec.CommandStopped(f"no character {who!r} on the story; the cast is: {names}")
-
-
 def _send_cast_patch(
     desk: Path,
     patch: dict[str, Any],
@@ -617,17 +599,18 @@ def plate_next_step(
     """What to do after a character gets a look: their plate, or nothing while they are heard only."""
 
     name = str(card.get("name") or card["cast_id"])
+    typed = name_to_type(spine, str(card["cast_id"]))
     drawn = {str(row["cast_id"]) for row in drawn_cast_rows(dict(spine))}
     if str(card["cast_id"]) not in drawn:
         return (
             f"{name} is heard only for now: no plate is drawn. When a frame or an on-screen line shows them, draw "
-            f'their plate: fictora-produce redraw-plate --desk {desk} --cast "{name}" --note "first drawing from '
+            f'their plate: fictora-produce redraw-plate --desk {desk} --cast "{typed}" --note "first drawing from '
             'the new look" ($0.30).'
         )
     if not _has_plates(spine):
         return f"next: {name}'s plate is drawn with the others at the plates step (`fictora-produce step`)."
     return (
-        f'next: fictora-produce redraw-plate --desk {desk} --cast "{name}" --note "first drawing from the new '
+        f'next: fictora-produce redraw-plate --desk {desk} --cast "{typed}" --note "first drawing from the new '
         f'look" (draws {name} alone, $0.30; show the contact sheet), then redraw the boards {name} is in.'
     )
 
@@ -684,7 +667,7 @@ def run_cast_look(
         spine = run.spine(state.spine_id or "")
     finally:
         run.client.close()
-    card = find_card(spine, name)
+    card = ec.find_card(spine, name)
     patch, changed = look_patch(
         spine, card, look, replace_description=replace_description
     )
@@ -719,7 +702,7 @@ def run_cast_look(
     )
     if next_step:
         print(
-            plate_next_step(desk, fresh, find_card(fresh, str(card["cast_id"]))),
+            plate_next_step(desk, fresh, ec.find_card(fresh, str(card["cast_id"]))),
             file=out,
         )
     if verdict:
@@ -885,17 +868,13 @@ def run_new_character(
     )
     beat_id = str(found["beat_id"])
     cast_id = ec.voice_cast_id(name)
-    existing = next(
-        (c for c in spine.get("cast") or []
-         if isinstance(c, Mapping) and str(c.get("name") or "").strip().casefold() == name.strip().casefold()),
-        None,
-    )  # fmt: skip
+    existing = ec.named_card(spine, name, then=ec.NAME_IN_USE)
     if existing is not None:
         cast_id = str(existing["cast_id"])
-        if _beat_line(spine, beat_id, cast_id) is None:
-            raise ec.CommandStopped(
-                f"{name!r} is already in the cast ({cast_id}): give them the line with --speaker"
-            )
+        # A run cut short left this very name on the beat; anyone else who fits keeps their line and look.
+        resumed = str(existing.get("name") or "").strip().casefold() == name.strip().casefold()  # fmt: skip
+        if not resumed or _beat_line(spine, beat_id, cast_id) is None:
+            raise ec.CommandStopped(ec.already_in_cast(name, existing))
     else:
         others = [
             ln for ln in found.get("dialogue_lines") or [] if isinstance(ln, Mapping)
@@ -1004,7 +983,7 @@ def run_new_character(
 
     # 2. the look.
     try:
-        card_now = find_card(current, cast_id)
+        card_now = ec.find_card(current, cast_id)
         patch, changed = look_patch(current, card_now, look)
         if changed:
             print(f"look for {name} ({cast_id}) (2/{len(plan)}):", file=out)
@@ -1119,46 +1098,13 @@ def run_new_character(
             ),
             file=out,
         )
-    print(plate_next_step(desk, current, find_card(current, cast_id)), file=out)
+    print(plate_next_step(desk, current, ec.find_card(current, cast_id)), file=out)
     for row in ec.edit_verdict(steps):
         print(row, file=out)
     return desk / "api" / "spine.json"
 
 
 # --- A character who has left the story -------------------------------------------------------
-
-
-def exit_card(spine: Mapping[str, Any], who: str) -> Mapping[str, Any]:
-    """The one cast card ``who`` names: its cast id, or its name when no other card shares it.
-
-    Raises
-    ------
-    CommandStopped
-        No card has that name or id, or two or more cards share the name.
-    """
-
-    wanted = who.strip().casefold()
-    cards = [
-        c
-        for c in spine.get("cast") or []
-        if isinstance(c, Mapping) and c.get("cast_id")
-    ]
-    by_id = [c for c in cards if str(c["cast_id"]).casefold() == wanted]
-    if by_id:
-        return by_id[0]
-    named = [c for c in cards if str(c.get("name") or "").strip().casefold() == wanted]
-    if len(named) == 1:
-        return named[0]
-    if named:
-        ids = ", ".join(str(c["cast_id"]) for c in named)
-        raise ec.CommandStopped(
-            f"{len(named)} characters are called {who!r} ({ids}); nothing was sent. "
-            "Run again with the cast id of the one you mean: --cast <id>"
-        )
-    listed = ", ".join(f"{c.get('name')} ({c['cast_id']})" for c in cards) or "none"
-    raise ec.CommandStopped(
-        f"no character {who!r} on the story; nothing was sent. The cast is: {listed}"
-    )
 
 
 def run_cast_exit(
@@ -1436,8 +1382,6 @@ __all__ = [
     "STAGING_HELP",
     "declared_language",
     "english_show_pin",
-    "exit_card",
-    "find_card",
     "language_code",
     "NEVER_REMOVE",
     "look_patch",

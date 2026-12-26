@@ -55,6 +55,7 @@ from creation.cli_text import TextArgError, text_or_file
 from creation.desk_media_urls import drawn_cast_rows
 from creation.harness.http_util import api_error_text
 from creation.orchestrate import save_spine_snapshot
+from creation.post.desk import name_to_type
 from creation.prices import STILL_USD
 from creation.production_state import load_production, save_production
 
@@ -167,9 +168,10 @@ class _Desk:
         _, self.state, self.run = ec._desk_session(desk)
         self.spine_id = self.state.spine_id or ""
         self.spine = self.run.spine(self.spine_id)
-        self.card = cc.exit_card(self.spine, cast)
+        self.card = ec.find_card(self.spine, cast)
         self.cast_id = str(self.card["cast_id"])
         self.who = str(self.card.get("name") or self.cast_id)
+        self.typed = name_to_type(self.spine, self.cast_id)
 
     def close(self) -> None:
         self.run.client.close()
@@ -217,7 +219,7 @@ class _Desk:
         """The server's no, in the kit's words, with the fix."""
 
         code, details, _ = _error(answer)
-        who, desk = self.who, self.desk
+        who, typed, desk = self.who, self.typed, self.desk
         wear = change.get("wear") or {}
         label = (
             (change.get("add") or {}).get("label")
@@ -228,7 +230,7 @@ class _Desk:
         if code == "cast_not_drawn":
             return (
                 f"{who} is heard only: no look, so no outfit. Give them one first: "
-                f'fictora-produce cast --desk {desk} --name "{who}" --look @look.txt. Nothing was changed'
+                f'fictora-produce cast --desk {desk} --name "{typed}" --look @look.txt. Nothing was changed'
             )
         if code == "unknown_wardrobe_variant":
             have = (
@@ -237,13 +239,13 @@ class _Desk:
             )
             return (
                 f'{who} has no outfit "{label}" (outfits: base, {have}); nothing was changed. '
-                f'Add it first: outfit --cast "{who}" --add "{label}" --look "what it is"'
+                f'Add it first: outfit --cast "{typed}" --add "{label}" --look "what it is"'
             )
         if code == "wardrobe_variant_limit":
             have = ", ".join(f'"{o["label"]}"' for o in self.outfits())
             return (
                 f"{who} already has {details.get('limit') or MAX_OUTFITS} outfits ({have}), the most a card holds. "
-                f'Remove one first (outfit --cast "{who}" --remove LABEL). Nothing was changed'
+                f'Remove one first (outfit --cast "{typed}" --remove LABEL). Nothing was changed'
             )
         if code == "outfit_in_use":
             where = (
@@ -251,7 +253,7 @@ class _Desk:
             )
             return (
                 f'{who} still wears "{label}" in episode(s) {where}. Dress those episodes in another outfit first '
-                f'(outfit --cast "{who}" --wear base --episodes N). Nothing was changed'
+                f'(outfit --cast "{typed}" --wear base --episodes N). Nothing was changed'
             )
         return f"the server refused the outfit change (HTTP {status}): {api_error_text(answer)}. Nothing was changed"
 
@@ -271,7 +273,7 @@ class _Desk:
     def refresh(self, episode: int) -> None:
         self.spine = self.run.spine(self.spine_id)
         save_spine_snapshot(self.desk, episode, self.spine)
-        self.card = cc.exit_card(self.spine, self.cast_id)
+        self.card = ec.find_card(self.spine, self.cast_id)
 
 
 def _open(desk: Path, cast: str) -> _Desk:
@@ -437,16 +439,16 @@ def _sheet_drawn(spine: Mapping[str, Any], cast_id: str) -> bool:
     return cast_id in drawn and cc._has_plates(spine)
 
 
-def _sheet_command(desk: Path, who: str, label: str) -> str:
-    return f'fictora-produce outfit --desk {desk} --cast "{who}" --add "{label}" --confirm-spend'
+def _sheet_command(session: _Desk, label: str) -> str:
+    return f'fictora-produce outfit --desk {session.desk} --cast "{session.typed}" --add "{label}" --confirm-spend'
 
 
-def _sheet_price(desk: Path, who: str, label: str, *, again: bool = False) -> str:
+def _sheet_price(session: _Desk, label: str, *, again: bool = False) -> str:
     lead = "No price shown for this redraw yet. " if again else ""
     return (
-        f'{lead}{who}\'s sheet: one redraw so it shows "{label}" next to the base outfit, about '
+        f'{lead}{session.who}\'s sheet: one redraw so it shows "{label}" next to the base outfit, about '
         f"${float(STILL_USD):.2f}. Nothing drawn yet. The boards draw an outfit from the sheet.\n"
-        f"Human yes, then `{_sheet_command(desk, who, label)}`."
+        f"Human yes, then `{_sheet_command(session, label)}`."
     )
 
 
@@ -632,16 +634,16 @@ def run_outfit_change(
             return None
         if not confirm_spend:
             _mark_priced(desk, key, on=True)
-            print(_sheet_price(desk, who, name), file=out)
+            print(_sheet_price(session, name), file=out)
             if wear is None:
                 print(
-                    f'Then dress the shots: outfit --desk {desk} --cast "{who}" --wear "{name}" --episodes N (free).',
+                    f'Then dress the shots: outfit --desk {desk} --cast "{session.typed}" --wear "{name}" --episodes N (free).',
                     file=out,
                 )
             return None
         if key not in _priced(desk):
             _mark_priced(desk, key, on=True)
-            print(_sheet_price(desk, who, name, again=True), file=out)
+            print(_sheet_price(session, name, again=True), file=out)
             # A yes the kit cannot honour is a stop (exit 2), never a quiet exit 0 that lets the
             # next paid command on the same shell line run over it (L-20261014-28).
             raise ec.CommandStopped(

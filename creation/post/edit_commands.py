@@ -256,7 +256,7 @@ POST_EDIT_REQUESTS: dict[str, Callable[[argparse.Namespace], TakeEditRequest]] =
         voice_fx=[parse_voice_fx(raw, preset=args.preset) for raw in args.span]
     ),
     "revoice": lambda args: build_request(
-        desk=args.desk.expanduser().resolve(), episode=args.episode, voices=[args.cast]
+        desk=args.desk.expanduser().resolve(), voices=[args.cast]
     ),
 }  # fmt: skip
 
