@@ -95,10 +95,25 @@ def test_auditions_made_before_this_change_are_found_and_are_never_someone_elses
 ) -> None:
     hanako = _audition(tmp_path, "cast/audition-v1", "cast_花子", "Bill")
     aya = _audition(tmp_path, "aya/audition-v1", "cast_aya", "Jessica")
+    spine = _story("花子", "小春", "Aya", ids=("cast_花子", "cast_小春", "cast_aya"))
 
-    assert audition_dirs(tmp_path, "cast_花子") == [hanako]
-    assert audition_dirs(tmp_path, "cast_小春") == []
-    assert audition_dirs(tmp_path, "cast_aya") == [aya]
+    assert audition_dirs(tmp_path, spine, "cast_花子") == [hanako]
+    assert audition_dirs(tmp_path, spine, "cast_小春") == []
+    assert audition_dirs(tmp_path, spine, "cast_aya") == [aya]
+
+
+def test_an_unfinished_audition_in_a_shared_folder_is_nobodys(tmp_path: Path) -> None:
+    unfinished = [
+        tmp_path / "shared" / "voices" / name / "audition-v1"
+        for name in ("cast", "aya")
+    ]
+    for folder in unfinished:
+        folder.mkdir(parents=True)
+    spine = _story("花子", "小春", "Aya", ids=("cast_花子", "cast_小春", "cast_aya"))
+
+    assert audition_dirs(tmp_path, spine, "cast_花子") == []
+    assert audition_dirs(tmp_path, spine, "cast_小春") == []
+    assert audition_dirs(tmp_path, spine, "cast_aya") == [unfinished[1]]
 
 
 def test_a_voice_pick_never_takes_another_characters_audition(

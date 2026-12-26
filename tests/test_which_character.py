@@ -200,7 +200,7 @@ def test_a_new_character_never_takes_over_a_renamed_characters_line(
     beat = api.spine_doc["beats"][0]
     beat["dialogue_lines"] = [{"line_id": "l1", "cast_id": "cast_dev", "text": "Hi."}]
 
-    with pytest.raises(ec.CommandStopped, match="already finds Ren .cast_dev."):
+    with pytest.raises(ec.CommandStopped, match="cast_dev is now called Ren"):
         cc.run_new_character(
             desk, name="Dev", out=io.StringIO(), **{**SAM, "beat": beat["beat_id"]}
         )
@@ -222,3 +222,36 @@ def test_a_new_voice_whose_name_two_people_have_says_what_works(
 def test_a_first_name_alone_finds_nobody_where_only_a_note_takes_first_names() -> None:
     with pytest.raises(ec.CommandStopped, match="no character"):
         ec.find_card(_cast("Ren Sato"), "Ren")
+
+
+@pytest.mark.parametrize("lookup", [f for _, f in LOOKUPS], ids=[n for n, _ in LOOKUPS])
+def test_an_old_name_left_in_a_cast_id_asks_and_says_who_that_is_now(
+    lookup: Callable[[Mapping[str, Any], str], str],
+) -> None:
+    spine = {"cast": [{"cast_id": "cast_ren", "name": "Kai"}, {"cast_id": "cast_mina", "name": "Mina"}]}  # fmt: skip
+
+    for typed in ("Ren", "ren"):
+        with pytest.raises(
+            (ec.CommandStopped, TakeEditStop, ValueError),
+            match="cast_ren is now called Kai",
+        ) as stopped:
+            lookup(spine, typed)
+        assert "nothing was sent" in str(stopped.value)
+    assert {lookup(spine, who) for who in ("Kai", "cast_ren", "CAST_REN")} == {"cast_ren"}  # fmt: skip
+
+
+def test_an_id_nobody_has_any_more_is_not_someone_elses_name() -> None:
+    with pytest.raises(ValueError, match="no cast member"):
+        find_cast({"cast": [{"cast_id": "cast_ren-2", "name": "Ren"}]}, "cast_ren")
+
+
+def test_a_new_voice_is_refused_a_name_that_is_someones_reading(
+    desk: Path, api: FakeApi
+) -> None:
+    api.spine_doc["cast"][1]["name"] = "Koharu (小春)"
+    with pytest.raises(ec.CommandStopped, match="already finds Koharu"):
+        ec.run_line(
+            desk, episode=1, add=True, beat="1", text="Last train.", new_voice="Koharu", role="Guard",
+            voice_description="An older man", out=io.StringIO(),
+        )  # fmt: skip
+    assert _sent(api) == []
