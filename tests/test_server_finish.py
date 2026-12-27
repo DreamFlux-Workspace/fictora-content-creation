@@ -787,6 +787,50 @@ def test_the_servers_opening_note_is_shown_after_the_download(post_desk: Path) -
     )
 
 
+MUSIC_NOTE = "Your new music is in. We couldn't keep the sound effects in 0:15–0:30."
+
+
+def test_a_note_the_server_marks_for_the_creator_is_printed_as_it_is(
+    post_desk: Path,
+) -> None:
+    flags = {
+        "ep_01": [
+            {"code": "model_music_removed_voice_only", "message": MUSIC_NOTE, "for_creator": True},
+            {"code": "cover_skipped", "message": "Internal."},
+            {"code": "step_skipped", "message": "Also internal.", "for_creator": False},
+        ],
+        "another_episode": [{"code": "x", "message": "Not this one.", "for_creator": True}],
+    }  # fmt: skip
+
+    # The server names the episode by the run's id, which the desk's own id can differ from.
+    server = StandIn((200, answer(episode_id="ep_01")), status={"degrade_flags": flags})
+
+    done = finish(post_desk, server)
+
+    assert done.complete and done.notes == (f"Note for the creator: {MUSIC_NOTE}",)
+    assert MUSIC_NOTE in "\n".join(done.summary_lines())
+
+
+@pytest.mark.parametrize(
+    "notes",
+    [None, "x", ["x"], [{"for_creator": True}], [{"for_creator": True, "message": 3}]],
+)
+def test_a_note_that_cannot_be_read_prints_nothing_and_still_delivers(
+    post_desk: Path, notes: object
+) -> None:
+    flags = {"episode_01": notes}
+
+    done = finish(post_desk, StandIn(status={"degrade_flags": flags}))
+
+    assert done.complete and done.notes == ()
+
+
+def test_notes_in_an_unknown_shape_print_nothing(post_desk: Path) -> None:
+    done = finish(post_desk, StandIn(status={"degrade_flags": ["x"]}))
+
+    assert done.complete and done.notes == ()
+
+
 def test_no_opening_note_when_the_run_cannot_be_read(post_desk: Path) -> None:
     done = finish(post_desk, StandIn())  # the stand-in answers 404 for the run
 

@@ -63,7 +63,7 @@ def kit(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[Any]]:
         )
         path.write_bytes(b"new episode")
         calls["finish"].append((episode, path.name))
-        return ServerFinish(episode, video=path)
+        return ServerFinish(episode, video=path, notes=("Note for the creator: x.",))
 
     monkeypatch.setattr(music_rescore, "_finish", finish)
     return calls
@@ -124,6 +124,7 @@ def test_yes_waits_for_the_new_music_then_downloads_the_new_cut(
         "closing-time_ep01_draft_v2_"
     )
     text = capsys.readouterr().out
+    assert "Note for the creator: x." in text
     assert "ep01: rebuilt with new music" in text and "--revert" not in text
     assert load_series(desk).spend_usd == pytest.approx(0.08)
 

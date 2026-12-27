@@ -78,8 +78,8 @@ LINE_FINDINGS_OPEN = "take_line_findings_open"
 TAKE_DECISION_ROUTE = "/v1/video-generations/{job_id}/takes/{take_index}/decision"
 #: The run's status, read once after the download for the server's note on the episode's opening.
 JOB_STATUS_ROUTE = "/v1/video-generations/{job_id}"
-#: Seconds the opening-note read may take (a warning only; the episode is already downloaded).
-OPENING_NOTE_TIMEOUT_SECONDS = 5.0
+#: Seconds the read of the run's notes may take (warnings only; the episode is already downloaded).
+NOTES_TIMEOUT_SECONDS = 5.0
 
 
 class LineFindingsOpen(ServerFinishError):
@@ -679,24 +679,24 @@ def _api(desk: Path) -> tuple[str, dict[str, str]]:
     return base, api_headers(token, state.session_id)
 
 
-def opening_notes(
+def run_notes(
     base_url: str,
     headers: Mapping[str, str],
     job_id: str,
+    episode_id: str,
     *,
     transport: httpx.BaseTransport | None = None,
 ) -> list[str]:
-    """The server's note on how the episode opens (dark, still or no face in its first second).
+    """The server's notes on the finished episode: how it opens, and what it marks for the creator.
 
-    Read from the run's take cards (``output.take_reviews[].opening_note.message``, fictora-drama
-    #1186). A warning only: it never stops the finish, so a failed read gives no lines.
+    The first is read from the run's take cards (``output.take_reviews[].opening_note.message``,
+    fictora-drama #1186), the second from ``degrade_flags``: only a note with ``for_creator``, in the
+    server's own words. Neither ever stops the finish, so a failed read gives no lines.
     """
 
     url = base_url.rstrip("/") + JOB_STATUS_ROUTE.format(job_id=job_id)
     try:
-        with httpx.Client(
-            timeout=OPENING_NOTE_TIMEOUT_SECONDS, transport=transport
-        ) as client:
+        with httpx.Client(timeout=NOTES_TIMEOUT_SECONDS, transport=transport) as client:
             response = client.get(url, headers=dict(headers))
         body = _body(response)
     except Exception:  # a warning only: never let reading it cost the finished episode
@@ -716,6 +716,17 @@ def opening_notes(
     return [
         f"Note on the opening (a warning only; the episode is ready): {m}"
         for m in lines
+    ] + _creator_notes(body.get("degrade_flags"), episode_id)
+
+
+def _creator_notes(by_episode: object, episode_id: str) -> list[str]:
+    notes = by_episode.get(episode_id) if isinstance(by_episode, dict) else None
+    return [
+        f"Note for the creator: {note['message']}"
+        for note in (notes if isinstance(notes, list) else [])
+        if isinstance(note, dict)
+        and note.get("for_creator") is True
+        and isinstance(note.get("message"), str)
     ]
 
 
@@ -944,8 +955,12 @@ def run_server_finish(
             "No cover this time: the server could not draw one (the video is ready to post)."
         )
     if body.get("generation_job_id"):
-        notes += opening_notes(
-            base, headers, str(body["generation_job_id"]), transport=transport
+        notes += run_notes(
+            base,
+            headers,
+            str(body["generation_job_id"]),
+            str(body.get("episode_id") or episode_id),
+            transport=transport,
         )
     result = ServerFinish(
         episode,

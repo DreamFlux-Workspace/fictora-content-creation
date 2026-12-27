@@ -451,6 +451,7 @@ def rebuild_episode(
         return report
     report.state, report.file = "rebuilt", done.video
     report.lines.append(f"new episode file: {done.video.name} (the old ones are kept)")
+    report.lines += done.notes
     return report
 
 
