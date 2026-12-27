@@ -35,7 +35,7 @@ show is fixed by mixing, not filming: ``finish`` swaps the take's sound for its
 stored music-free stem (voices, room and effects; take facts
 ``soundtrack.music.stem_url``, :func:`remix_onto_stem`) and lays the show's
 bed on it. Only a take whose music the video model made itself (no stem) is
-NOT DONE with a plain ``!!`` line: it can only change by filming again. A take
+NOT DONE with a plain ``!!`` line: the line says how it can change. A take
 finished before keeps what it had. The server keeps the
 same choice per show (``GET/POST /v1/spines/{id}/music-lock``, fictora-drama
 show music lock) and, with the kit's ``music_by_finish``, films a ``finish``
@@ -63,6 +63,7 @@ import httpx
 
 from creation.harness.http_util import api_error_text
 from creation.ops.state import load_series, save_series
+from creation.post.soundtrack import HAPPYWAN_MUSIC_OUT
 
 DeskMusicKind = Literal["finish", "in_take"]
 DESK_MUSIC_KINDS: tuple[DeskMusicKind, ...] = ("finish", "in_take")
@@ -395,7 +396,7 @@ def take_music_refusal(
     return (
         f"!! NOT DONE: this show's music is laid in finish{bed}, as its earlier episodes' was, but this take came "
         f"back with music in it ({music_why}) that cannot be taken out: the video model made it (or no music-free "
-        "stem was stored), so only filming again changes it (L-20261005-2, L-20261005-22). Re-film the take: the "
+        f"stem was stored) (L-20261005-2, L-20261005-22): {HAPPYWAN_MUSIC_OUT}. On any other model, re-film the take: the "
         "kit sends music_by_finish, so the server films this show with no music in the take. Or change the show's "
         f'music on purpose: `fictora-produce music-lock --desk {desk} --set in-take --reason "..."`.'
     )

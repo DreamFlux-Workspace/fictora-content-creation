@@ -8,20 +8,20 @@ server (``POST /v1/spines/{spine_id}/music-notes``) makes it:
 - a **new music** note makes one new bed for the show (about $0.20);
 - a **revert** puts an earlier version back (free).
 
-Takes with a voices-and-room stem are re-mixed without filming (free); takes
-whose music the video model made can only change by filming again, at the
-usual take price, and only with ``--confirm-refilm``.
+Takes with a voices-and-room stem are re-mixed without filming (free). A note
+leaves takes whose music the video model made as they are, and the kit prints the
+harness's own reason.
 
 Every send here is two calls. First a ``dry_run``: the plan is printed in
-plain words (what kind of change, which takes re-mix free, which need a
-re-film and their price, what new music costs) and nothing is made or
-spent. Then, only with ``--yes``, the same note is applied. Every note is
-saved on the desk first (``shared/music-notes.jsonl``) with a stable id; the
-apply call's ``Idempotency-Key`` is built from that id, so a note re-sent
-after a dropped connection is the same request, never a second bed. What
-the harness answered is written back onto the entry (``status``,
-``version``, ``job_id``, ``spent_usd``) and the full answers are kept under
-``shared/music-notes/``. An applied note is never sent again.
+plain words (what kind of change, which takes re-mix free, which stay as they
+are, what new music costs) and nothing is made or spent. Then, only with
+``--yes``, the same note is applied. Every note is saved on the desk first
+(``shared/music-notes.jsonl``) with a stable id; the apply call's
+``Idempotency-Key`` is built from that id, so a note re-sent after a dropped
+connection is the same request, never a second bed. What the harness answered
+is written back onto the entry (``status``, ``version``, ``job_id``,
+``spent_usd``) and the full answers are kept under ``shared/music-notes/``. An
+applied note is never sent again.
 
 A note that asks for **no music** ("no music here", "silence", "room only")
 is checked against the plan: when the harness reads it as new music (a new
@@ -66,7 +66,7 @@ MUSIC_NOTE_ANSWERS = Path("shared") / "music-notes"
 DEFAULT_WAIT_SECONDS = 600.0
 #: Refinish states still in progress.
 IN_PROGRESS = frozenset({"queued", "running"})
-#: Exit code when the change did not run (blocked, refused, or a re-film without a verified price).
+#: Exit code when the change did not run (blocked or refused).
 NOT_APPLIED = 2
 
 #: Words that ask for no music at all on the note's scope (matched whole, case and punctuation ignored).
@@ -145,12 +145,10 @@ def _what(entry: Mapping[str, Any]) -> str:
     return f'"{entry["note"]}"'
 
 
-def request_body(
-    entry: Mapping[str, Any], *, dry_run: bool, confirm_refilm: bool
-) -> dict[str, Any]:
+def request_body(entry: Mapping[str, Any], *, dry_run: bool) -> dict[str, Any]:
     """The ``music-notes`` request for one saved entry."""
 
-    body: dict[str, Any] = {"dry_run": dry_run, "confirm_refilm": confirm_refilm}
+    body: dict[str, Any] = {"dry_run": dry_run}
     if entry.get("revert_to_version") is not None:
         body["revert_to_version"] = int(entry["revert_to_version"])
     else:
@@ -162,7 +160,7 @@ def request_body(
     return body
 
 
-def apply_key(prefix: str, entry: Mapping[str, Any], *, confirm_refilm: bool) -> str:
+def apply_key(prefix: str, entry: Mapping[str, Any]) -> str:
     """The stable ``Idempotency-Key`` for applying one note.
 
     Built from the desk's idempotency prefix and the note's saved id, so the
@@ -172,9 +170,7 @@ def apply_key(prefix: str, entry: Mapping[str, Any], *, confirm_refilm: bool) ->
     """
 
     attempt = int(entry.get("attempt") or 1)
-    return f"{prefix}-music-note-{entry['id']}-apply-{attempt}" + (
-        "-refilm" if confirm_refilm else ""
-    )
+    return f"{prefix}-music-note-{entry['id']}-apply-{attempt}"
 
 
 def _plan_scope(entry: Mapping[str, Any]) -> str:
@@ -243,17 +239,13 @@ def _kind_line(answer: Mapping[str, Any], scope: str = "the show") -> str:
     return f"{kind}" + (f": {answer['message']}" if answer.get("message") else "")
 
 
-def plan_lines(
-    answer: Mapping[str, Any], *, confirm_refilm: bool, scope: str = "the show"
-) -> list[str]:
+def plan_lines(answer: Mapping[str, Any], *, scope: str = "the show") -> list[str]:
     """The harness's plan (or what ran) in plain words, one line each.
 
     Parameters
     ----------
     answer
         The ``music-notes`` response.
-    confirm_refilm
-        Whether re-films were confirmed on this call.
     scope
         Where the note applies, in words ("the show", "ep02", "ep02 t1").
 
@@ -283,21 +275,6 @@ def plan_lines(
             lines.append(
                 f"    {label}: re-mixed onto its voices, free, no filming{done}{reason}"
             )
-        elif action == "refilm":
-            price = (
-                _money(take["refilm_usd"])
-                if take.get("refilm_usd") is not None
-                else "no verified price"
-            )
-            filmed = (
-                f" - filming again: job {take['refilm_job_id']}"
-                if take.get("refilm_job_id")
-                else ""
-            )
-            lines.append(
-                f"    {label}: its music is the video model's own; only filming it again changes it, "
-                f"{price}{filmed}{reason}"
-            )
         else:
             lines.append(f"    {label}: unchanged{reason}")
     if not takes:
@@ -306,15 +283,6 @@ def plan_lines(
         )
     cost = answer.get("cost") or {}
     parts = [f"new music {_money(cost.get('new_bed_usd') or 0)}"]
-    count = int(cost.get("refilm_take_count") or 0)
-    if count:
-        price = (
-            _money(cost["refilm_usd"])
-            if cost.get("refilm_usd") is not None
-            else "no verified price"
-        )
-        when = "confirmed" if confirm_refilm else "only with --confirm-refilm"
-        parts.append(f"filming {count} take(s) again {price} ({when})")
     if cost.get("spent_usd"):
         parts.append(f"spent by this call {_money(cost['spent_usd'])}")
     lines.append("  Cost: " + "; ".join(parts))
@@ -344,7 +312,7 @@ def _refused(text: str) -> bool:
     return text.startswith("HTTP 4") and not text.startswith("HTTP 409")
 
 
-def _apply_command(desk: Path, entry: Mapping[str, Any], *, refilm: bool) -> str:
+def _apply_command(desk: Path, entry: Mapping[str, Any]) -> str:
     parts = ["fictora-produce", "music-note", "--desk", str(desk)]
     if entry.get("revert_to_version") is not None:
         parts += ["--revert", str(entry["revert_to_version"])]
@@ -355,8 +323,6 @@ def _apply_command(desk: Path, entry: Mapping[str, Any], *, refilm: bool) -> str
             parts += ["--take", str(entry["take"])]
         parts.append(str(entry["note"]))
     parts.append("--yes")
-    if refilm:
-        parts.append("--confirm-refilm")
     return shlex.join(parts)
 
 
@@ -488,7 +454,6 @@ def send_entry(
     entry: dict[str, Any],
     *,
     yes: bool,
-    confirm_refilm: bool,
     wait_seconds: float = DEFAULT_WAIT_SECONDS,
     out: TextIO | None = None,
     sleep: Sleep | None = None,
@@ -503,8 +468,6 @@ def send_entry(
         The saved note (from :func:`creation.post.bed.save_music_note`).
     yes
         Apply after the plan. Without it nothing is changed or spent.
-    confirm_refilm
-        Also film again the takes whose music the video model made (their price is shown first).
     wait_seconds
         How long to follow the episodes being put together again.
     out
@@ -540,7 +503,7 @@ def send_entry(
         try:
             plan = run.post(
                 _route(spine_id),
-                request_body(entry, dry_run=True, confirm_refilm=confirm_refilm),
+                request_body(entry, dry_run=True),
                 idempotency_key=f"{run.prefix}-music-note-{entry['id']}-plan-{uuid.uuid4().hex[:8]}",
             )
         except SystemExit as exc:
@@ -556,10 +519,9 @@ def send_entry(
             return NOT_APPLIED
         saved = _save_answer(desk, entry, "plan", plan)
         scope = _plan_scope(entry)
-        for line in plan_lines(plan, confirm_refilm=confirm_refilm, scope=scope):
+        for line in plan_lines(plan, scope=scope):
             print(line, file=out)
         cost = plan.get("cost") or {}
-        refilm_count = int(cost.get("refilm_take_count") or 0)
         if plan.get("status") == "blocked":
             update_music_note(
                 desk, entry["id"], status="blocked", kind=plan.get("kind"),
@@ -582,46 +544,20 @@ def send_entry(
             desk, entry["id"], status="planned", kind=plan.get("kind"),
             response=str(saved.relative_to(desk)), sent_at=_now(),
         )  # fmt: skip
-        if confirm_refilm and refilm_count and cost.get("refilm_usd") is None:
-            print(
-                "!! Not filming: a take to film again has no verified price, so the total cannot be shown. "
-                "Run it without --confirm-refilm (those takes keep their old music) or ask the core team.",
-                file=out,
-            )
-            return NOT_APPLIED
         if not yes:
-            total = float(cost.get("new_bed_usd") or 0) + (
-                float(cost.get("refilm_usd") or 0) if confirm_refilm else 0.0
-            )
             print(
-                f"Not applied: nothing was changed or spent. Applying costs {_money(total)}. To apply: "
-                f"{_apply_command(desk, entry, refilm=confirm_refilm)}",
+                f"Not applied: nothing was changed or spent. Applying costs "
+                f"{_money(cost.get('new_bed_usd') or 0)}. To apply: "
+                f"{_apply_command(desk, entry)}",
                 file=out,
             )
-            if refilm_count and not confirm_refilm:
-                print(
-                    f"  {refilm_count} take(s) keep their old music unless filmed again "
-                    f"({_money(cost['refilm_usd']) if cost.get('refilm_usd') is not None else 'no verified price'} "
-                    "total): add --confirm-refilm to film them again.",
-                    file=out,
-                )
             return 0
-        if refilm_count and not confirm_refilm:
-            print(
-                f"  {refilm_count} take(s) whose music the video model made keep their old music: "
-                "only --confirm-refilm (with its price) films them again.",
-                file=out,
-            )
-        key = apply_key(
-            paid_key_prefix(_desk, state, run.prefix),
-            entry,
-            confirm_refilm=confirm_refilm,
-        )
+        key = apply_key(paid_key_prefix(_desk, state, run.prefix), entry)
         update_music_note(desk, entry["id"], idempotency_key=key)
         try:
             answer = run.post(
                 _route(spine_id),
-                request_body(entry, dry_run=False, confirm_refilm=confirm_refilm),
+                request_body(entry, dry_run=False),
                 idempotency_key=key,
             )
         except SystemExit as exc:
@@ -654,7 +590,6 @@ def send_entry(
             "version": version,
             "job_id": answer.get("job_id"),
             "spent_usd": spent,
-            "refilm_confirmed": confirm_refilm or None,
             "response": str(saved.relative_to(desk)),
             "sent_at": _now(),
         }
@@ -667,7 +602,7 @@ def send_entry(
             else f"Not applied ({status}): {answer.get('message')}",
             file=out,
         )
-        for line in plan_lines(answer, confirm_refilm=confirm_refilm, scope=scope)[1:]:
+        for line in plan_lines(answer, scope=scope)[1:]:
             print(line, file=out)
         if status != "applied":
             return NOT_APPLIED
@@ -719,7 +654,6 @@ def run_music_note(
     send_saved: bool = False,
     save_only: bool = False,
     yes: bool = False,
-    confirm_refilm: bool = False,
     wait_seconds: float = DEFAULT_WAIT_SECONDS,
     out: TextIO | None = None,
     sleep: Sleep | None = None,
@@ -740,7 +674,7 @@ def run_music_note(
         Send every saved note not yet applied (each planned first; ``--yes`` applies).
     save_only
         Only save the note on the desk (send later with ``--send-saved``).
-    yes, confirm_refilm, wait_seconds, out, sleep
+    yes, wait_seconds, out, sleep
         See :func:`send_entry`.
 
     Returns
@@ -769,8 +703,6 @@ def run_music_note(
         raise ValueError(
             "--revert puts a version back for the show (or one --episode): no --take or --save-only"
         )
-    if confirm_refilm and save_only:
-        raise ValueError("--confirm-refilm goes with sending, not --save-only")
     if send_saved:
         pending = unsent_entries(desk)
         if not pending:
@@ -783,7 +715,7 @@ def run_music_note(
         worst = 0
         for entry in pending:
             code = send_entry(
-                desk, entry, yes=yes, confirm_refilm=confirm_refilm,
+                desk, entry, yes=yes,
                 wait_seconds=wait_seconds, out=out, sleep=sleep,
             )  # fmt: skip
             worst = max(worst, code)
@@ -801,7 +733,7 @@ def run_music_note(
         return 0
     print(f"Saved: {where}", file=out)
     return send_entry(
-        desk, entry, yes=yes, confirm_refilm=confirm_refilm,
+        desk, entry, yes=yes,
         wait_seconds=wait_seconds, out=out, sleep=sleep,
     )  # fmt: skip
 

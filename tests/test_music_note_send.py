@@ -3,7 +3,7 @@
 - Without ``--yes`` only a ``dry_run`` goes out; the plan is printed in plain words and nothing is spent.
 - ``--yes`` applies with a stable ``Idempotency-Key`` built from the note's saved id; the answer is written back
   onto ``shared/music-notes.jsonl`` and the spend is booked; the re-mixed episode's re-finish is followed.
-- Takes whose music the video model made are filmed again only with ``--confirm-refilm`` (and a verified price).
+- Takes whose music the video model made stay as they are, with the harness's own line.
 - ``--send-saved`` sends saved notes not yet applied; ``--revert N`` puts a version back. An applied note is
   never sent twice.
 """
@@ -41,12 +41,10 @@ def _answer(
     *,
     kind: str = "new_music",
     takes: list[dict[str, Any]] | None = None,
-    refilm_usd: float | None = None,
     blocked: bool = False,
 ) -> dict[str, Any]:
     dry = bool(body.get("dry_run"))
     takes = takes if takes is not None else [_take("remix")]
-    refilms = [t for t in takes if t["action"] == "refilm"]
     applied = not dry and not blocked
     new_bed = 0.20 if kind == "new_music" else 0.0
     episodes = []
@@ -63,9 +61,7 @@ def _answer(
                     "based_on": 1},
         "takes": [{**t, "remixed": applied and t["action"] == "remix"} for t in takes],
         "episodes": episodes,
-        "cost": {"new_bed_usd": new_bed, "refilm_usd": refilm_usd, "refilm_take_count": len(refilms),
-                 "spent_usd": new_bed if applied else 0.0},
-        "refilm_needs_confirmation": bool(refilms) and not body.get("confirm_refilm"),
+        "cost": {"new_bed_usd": new_bed, "spent_usd": new_bed if applied else 0.0},
         "job_id": None if dry else "job_audio_1",
     }  # fmt: skip
 
@@ -102,7 +98,6 @@ def test_without_yes_only_the_plan_goes_out_and_nothing_is_spent(
     assert posts[0][0] == {
         "note": "calmer, softer piano",
         "dry_run": True,
-        "confirm_refilm": False,
     }
     text = capsys.readouterr().out
     assert "new music: one new bed for the show, $0.20" in text
@@ -125,7 +120,7 @@ def test_yes_applies_saves_the_answer_books_the_bed_and_follows_the_refinish(
     assert [body["dry_run"] for body, _ in posts] == [True, False]
     applied, key = posts[1]
     assert applied == {"note": "calmer", "episode_ordinal": 1, "take": "t1",
-                       "dry_run": False, "confirm_refilm": False}  # fmt: skip
+                       "dry_run": False}  # fmt: skip
     [entry] = music_note_entries(desk)
     # A new desk sends under its own fixed prefix, so a re-run is the same request.
     assert (
@@ -160,7 +155,7 @@ def test_an_applied_note_is_never_sent_twice(
     assert len(music_note_entries(desk)) == 2
     first = music_note_entries(desk)[0]
     capsys.readouterr()
-    assert music_send.send_entry(desk, first, yes=True, confirm_refilm=False) == 0
+    assert music_send.send_entry(desk, first, yes=True) == 0
     assert len(_posts(api)) == sent + 2
     assert "never sent twice" in capsys.readouterr().out
 
@@ -193,40 +188,36 @@ def test_the_apply_key_is_stable_when_a_send_is_retried(
     assert entry["status"] == "applied"
 
 
-def test_refilm_needs_confirm_refilm_and_shows_the_price(
+KEEPS_MUSIC = "Filming again doesn't change the music."
+USE_INSTEAD = f"{KEEPS_MUSIC} Use New music on the episode, or remove-model-music where the video model made the music (HappyWan)."
+
+
+def test_a_take_whose_music_the_model_made_is_unchanged_with_the_harness_reason(
     desk: Path, api: FakeApi, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    _route(
-        api,
-        takes=[_take("remix"), _take("refilm", take=2, take_index=2, refilm_usd=1.4)],
-        refilm_usd=1.4,
-    )
+    def answer(_method: str, _path: str, body: dict[str, Any]) -> dict[str, Any]:
+        # An applied answer names a take that kept its music "refilm"; nothing is filmed.
+        kept = ("skip", USE_INSTEAD) if body["dry_run"] else ("refilm", KEEPS_MUSIC)
+        return _answer(
+            body,
+            takes=[
+                _take("remix"),
+                _take(kept[0], take=2, take_index=2, reason=kept[1]),
+            ],
+        )
 
-    assert _note(desk, "calmer") == 0
-    text = capsys.readouterr().out
-    assert "only filming it again changes it, $1.40" in text
-    assert "add --confirm-refilm" in text
+    _route(api)
+    api.routes[("POST", ROUTE)] = answer
 
     assert _note(desk, "calmer", "--yes") == 0
-    assert _posts(api)[-1][0]["confirm_refilm"] is False
-    assert "keep their old music" in capsys.readouterr().out
 
-    assert _note(desk, "slower", "--yes", "--confirm-refilm") == 0
-    body, key = _posts(api)[-1]
-    assert body["confirm_refilm"] is True and body["dry_run"] is False
-    assert key is not None and key.endswith("-refilm")
-    assert "filming 1 take(s) again $1.40 (confirmed)" in capsys.readouterr().out
-
-
-def test_a_refilm_without_a_verified_price_is_not_sent(
-    desk: Path, api: FakeApi, capsys: pytest.CaptureFixture[str]
-) -> None:
-    _route(api, takes=[_take("refilm")], refilm_usd=None)
-
-    assert _note(desk, "calmer", "--yes", "--confirm-refilm") == 2
-
-    assert [body["dry_run"] for body, _ in _posts(api)] == [True]
-    assert "no verified price" in capsys.readouterr().out
+    text = capsys.readouterr().out
+    assert f"ep01 t2: unchanged ({USE_INSTEAD})" in text
+    assert f"ep01 t2: unchanged ({KEEPS_MUSIC})" in text
+    assert [body for body, _ in _posts(api)] == [
+        {"dry_run": True, "note": "calmer"},
+        {"dry_run": False, "note": "calmer"},
+    ]
 
 
 def test_a_blocked_plan_is_not_applied(
@@ -275,7 +266,7 @@ def test_revert_puts_a_version_back(
     assert _note(desk, "--revert", "1", "--yes") == 0
 
     bodies = [body for body, _ in _posts(api)]
-    plan = {"revert_to_version": 1, "dry_run": True, "confirm_refilm": False}
+    plan = {"revert_to_version": 1, "dry_run": True}
     assert bodies == [plan, plan, {**plan, "dry_run": False}]
     [entry] = music_note_entries(desk)
     assert entry["revert_to_version"] == 1 and entry["status"] == "applied"
@@ -336,13 +327,17 @@ def test_an_old_episode_can_have_its_music_removed_on_request_free_through_the_s
 
     The operator asks with a "no music" note: it goes to the server's music-notes route (the silence
     re-mix onto each take's voices, free), never stripped in the kit. A take whose music the video
-    model made itself can only change by filming again: the plan says so and nothing is filmed.
+    model made itself stays as it is, with the harness's reason, and nothing is filmed.
     """
 
     model_take = _take(
-        "refilm", take=2, take_index=2, take_job_id="job_take_t2", refilm_usd=1.0
+        "skip",
+        take=2,
+        take_index=2,
+        take_job_id="job_take_t2",
+        reason="a no-music note leaves it as it is",
     )
-    _route(api, kind="silence", takes=[_take("remix"), model_take], refilm_usd=1.0)
+    _route(api, kind="silence", takes=[_take("remix"), model_take])
 
     assert _note(desk, "--episode", "1", "no music") == 0
 
@@ -354,7 +349,7 @@ def test_an_old_episode_can_have_its_music_removed_on_request_free_through_the_s
     )
     text = capsys.readouterr().out
     assert "re-mixed onto its voices, free, no filming" in text
-    assert "only filming it again changes it" in text
+    assert "ep01 t2: unchanged (a no-music note leaves it as it is)" in text
     assert load_series(desk).spend_log == [], "asking costs nothing"
 
 

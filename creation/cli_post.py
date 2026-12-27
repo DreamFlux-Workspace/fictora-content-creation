@@ -645,9 +645,9 @@ def add_post_parsers(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -
         "note is saved on the desk (shared/music-notes.jsonl), the harness's plan and price are shown (a dry "
         "run), and it is applied only with --yes. A note the harness reads as level only (quieter, louder) is a "
         "free re-mix; anything else is new music (about $0.20). A no-music note the harness would answer with "
-        "new music is held, never applied. Takes that can only change by filming again need --confirm-refilm "
-        "too. --revert N puts music version N back; --send-saved sends saved notes not yet applied. The kit "
-        "never picks or makes music itself.",
+        "new music is held, never applied. Takes whose music the video model made stay as they are, with the "
+        "harness's reason. --revert N puts music version N back; --send-saved sends saved notes "
+        "not yet applied. The kit never picks or makes music itself.",
     )
     note.add_argument("--desk", type=Path, required=True)
     note.add_argument(
@@ -684,12 +684,6 @@ def add_post_parsers(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -
         action="store_true",
         help="Apply after showing the plan (new music is about $0.20; level notes and reverts are free). "
         "Without it nothing is changed or spent.",
-    )
-    note.add_argument(
-        "--confirm-refilm",
-        action="store_true",
-        help="Also film again the takes whose music the video model made, at their usual take price (the "
-        "total is shown in the plan). Without it those takes keep their old music.",
     )
     note.add_argument(
         "--wait",
@@ -1129,7 +1123,6 @@ def dispatch_post(args: argparse.Namespace) -> int:
             send_saved=args.send_saved,
             save_only=args.save_only,
             yes=args.yes,
-            confirm_refilm=args.confirm_refilm,
             wait_seconds=DEFAULT_WAIT_SECONDS if args.wait is None else args.wait,
         )
     if args.command == "sound-refresh":
