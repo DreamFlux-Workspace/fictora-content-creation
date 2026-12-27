@@ -38,7 +38,7 @@ sound only. ``fictora-produce finish`` finishes it on this laptop:
    is swapped for that stem first (:func:`creation.music_lock.remix_onto_stem`;
    free, nothing filmed). Music the take carries that cannot be taken out (the
    video model made it, ``model_music: true``, or no stem was stored) gets a
-   ``!!`` line: only filming again removes it. ``--music "…"`` never makes or
+   ``!!`` line saying how it comes out. ``--music "…"`` never makes or
    picks music: it is saved as a music change note for the harness
    (:func:`creation.post.bed.record_music_note`).
 3. ``colour``    - match the take to the board the human approved.
@@ -287,6 +287,7 @@ from creation.post.take_timeline import (
     unsure_head,
 )
 from creation.post.soundtrack import (
+    HAPPYWAN_MUSIC_OUT,
     TARGET_AUDIO_CUT_WINDOW_SECONDS,
     Soundtrack,
     heard_summary,
@@ -1674,12 +1675,9 @@ def run_finish(
         fix = (
             "finish the newest raw take (without --take-file) to swap in its music-free stem"
             if soundtrack.music_stem_url
-            else (
-                "the video model made it"
-                if model_scored(facts_payload)
-                else "no music-free stem was stored"
-            )
-            + ", so only filming it again removes it (the server now films with no music)"
+            else f"the video model made it: {HAPPYWAN_MUSIC_OUT}; on any other model only filming it again removes it"
+            if model_scored(facts_payload)
+            else "no music-free stem was stored, so only filming it again removes it"
         )
         music_note = f"!! {take_id} carries music ({music_why}): {fix}."
         append_run_note(run_dir, f"Finish · {music_note}")

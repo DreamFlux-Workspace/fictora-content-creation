@@ -225,6 +225,13 @@ def soundtrack_from(facts: Mapping[str, Any] | None) -> Soundtrack:
     )
 
 
+#: HappyWan makes its own music again whenever a take is filmed again; the server takes it out of a delivered episode.
+HAPPYWAN_MUSIC_OUT = (
+    "on HappyWan, `remove-model-music --episode N --music none` takes it out of a delivered episode "
+    "(it quotes first; --confirm-spend starts it)"
+)
+
+
 def model_scored(facts: Mapping[str, Any] | None) -> bool:
     """Whether the take facts say the video model was asked for the genre's music (``model_music: true``).
 

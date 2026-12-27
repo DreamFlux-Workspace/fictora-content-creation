@@ -34,6 +34,7 @@ from pathlib import Path
 from typing import Any
 
 from creation.ops.notes import append_run_note
+from creation.post.soundtrack import HAPPYWAN_MUSIC_OUT
 
 #: Where the music change notes for the harness are kept on the desk.
 MUSIC_NOTES_FILE = Path("shared") / "music-notes.jsonl"
@@ -45,7 +46,8 @@ NO_MUSIC_RULE = (
     "food, playful-spooky for horror-comedy). If one reel truly needs its own score (a jumpscare sting), "
     'ask the Fictora team for its "with score" version from the server; the no-music version stays the '
     "default and you choose which to post. An older episode keeps its music unless you ask: send it the "
-    'note "no music" (free); clips whose music the video model made can only change by filming again.'
+    'note "no music" (free); clips whose music the video model made keep it; '
+    f"{HAPPYWAN_MUSIC_OUT}."
 )
 
 
