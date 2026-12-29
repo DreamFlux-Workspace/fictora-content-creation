@@ -129,6 +129,14 @@ STACK_FPS = 8.0
 STACK_SIZE = (96, 168)
 #: Stacked double frames score about 0.16 top-vs-bottom RMSE (0-1); clean wides 0.24 and up.
 STACK_THRESHOLD = 0.2
+#: Two dark halves score under STACK_THRESHOLD whatever they show, so the pictures must match too:
+#: -1 to 1, each column's own average taken out. A door frame or a standing figure crosses both
+#: halves of a clean frame, and that average is what it leaves. Measured on 781 raw takes: clean
+#: sets stay under 0.35 for three samples in a row, all but two takes; no real double frame was at hand.
+STACK_LIKENESS = 0.35
+#: Under this top-vs-bottom RMSE two flat halves are the same without any detail to match
+#: (the lowest clean stretch on those takes was 0.129).
+STACK_SAME = 0.05
 #: A stacked stretch longer than this is a fault to look at full size.
 STACK_MIN_SECONDS = 0.3
 #: A "stacked" stretch over at least this share of the take is the set (dark, even, symmetric), not a
@@ -659,6 +667,18 @@ def _runs(mask: npt.NDArray[np.bool_], step: float) -> list[tuple[float, float]]
     return [(round(a, 3), round(b, 3)) for a, b in runs]
 
 
+def _halves_likeness(
+    top: npt.NDArray[np.float64], bottom: npt.NDArray[np.float64]
+) -> npt.NDArray[np.float64]:
+    """How well the detail in two halves matches per frame, -1 to 1, whatever their brightness."""
+
+    a, b = top.mean(axis=3), bottom.mean(axis=3)
+    a = a - a.mean(axis=1, keepdims=True)
+    b = b - b.mean(axis=1, keepdims=True)
+    spread = np.sqrt((a * a).sum(axis=(1, 2)) * (b * b).sum(axis=(1, 2)))
+    return (a * b).sum(axis=(1, 2)) / (spread + 1e-9)
+
+
 def measure_frames(
     take: Path,
     *,
@@ -700,11 +720,14 @@ def _measure_frames(
     stack_scores = np.sqrt(
         ((frames[:, :half] - frames[:, half : half * 2]) ** 2).mean(axis=(1, 2, 3))
     )
-    stacked = [
-        r
-        for r in _runs(stack_scores < STACK_THRESHOLD, step)
-        if r[1] - r[0] + step > STACK_MIN_SECONDS
-    ]
+    alike = (stack_scores < STACK_SAME) | (
+        (stack_scores < STACK_THRESHOLD)
+        & (
+            _halves_likeness(frames[:, :half], frames[:, half : half * 2])
+            >= STACK_LIKENESS
+        )
+    )
+    stacked = [r for r in _runs(alike, step) if r[1] - r[0] + step > STACK_MIN_SECONDS]
     if len(frames) > 1:
         moves = np.sqrt(((frames[1:] - frames[:-1]) ** 2).mean(axis=(1, 2, 3)))
         # A still pair (i, i+1) freezes both samples: the stretch runs from sample i to sample i+1.
@@ -745,7 +768,7 @@ def frames_section(
     stacked = [run for run in all_stacked if run not in whole]
     threshold = (
         f"frozen: frame-to-frame RMSE < {FREEZE_THRESHOLD:g} for ≥ {FREEZE_MIN_SECONDS:g} s; stacked: top-vs-bottom "
-        f"RMSE < {STACK_THRESHOLD:g} for > {STACK_MIN_SECONDS:g} s; at {STACK_FPS:g} fps"
+        f"RMSE < {STACK_THRESHOLD:g} and likeness ≥ {STACK_LIKENESS:g} for > {STACK_MIN_SECONDS:g} s; at {STACK_FPS:g} fps"
     )
     details = [
         f"frozen {a:.2f}-{b:.2f}s: the picture stops; look at it (a stall, or a hold you asked for)"
@@ -753,7 +776,7 @@ def frames_section(
     ]
     details += [
         f"stacked double frame {a:.2f}-{b:.2f}s (top-vs-bottom {score(a, b):.3f}, under {STACK_THRESHOLD:g}): "
-        "look at it full size (dark or symmetric sets false-positive)"
+        "look at it full size (a symmetric set can still read this way)"
         for a, b in stacked
     ]
     details += [
