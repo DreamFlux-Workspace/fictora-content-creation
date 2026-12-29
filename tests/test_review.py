@@ -323,7 +323,8 @@ def test_a_half_second_double_frame_inside_a_dark_set_is_flagged(desk: Path) -> 
     takes = _desk_ready(desk)
     dark = _dark_set(72)
     take = write_frames(
-        takes / "take-ep01-t1-raw-v1.mp4", dark[:24] + _double(dark[24:36]) + dark[36:]
+        takes / "take-ep01-t1-raw-v1.mp4",
+        _clean(12) + dark[:12] + _double(dark[24:36]) + dark[36:],
     )
 
     section = _section(review_take(desk, take_file=take), "Frames")
@@ -331,6 +332,40 @@ def test_a_half_second_double_frame_inside_a_dark_set_is_flagged(desk: Path) -> 
     assert section.status == WARN
     [(start, end)] = section.data["stacked"]
     assert 0.9 <= start <= 1.1 and 1.3 <= end <= 1.5
+
+
+def test_a_double_frame_with_its_seam_off_centre_is_flagged(desk: Path) -> None:
+    takes = _desk_ready(desk)
+    dark = _dark_set(72)
+    lower = H // 24  # the seam sits this far below mid-height
+    double = [
+        np.concatenate([f[::2], f[::2][-lower:], f[::2][: H // 2 - lower]], axis=0)
+        for f in dark[24:36]
+    ]
+    take = write_frames(
+        takes / "take-ep01-t1-raw-v1.mp4", _clean(12) + dark[:12] + double + dark[36:]
+    )
+
+    section = _section(review_take(desk, take_file=take), "Frames")
+
+    [(start, end)] = section.data["stacked"]
+    assert 0.9 <= start <= 1.1 and 1.3 <= end <= 1.5
+
+
+def test_a_whole_take_alike_stays_one_note_when_something_crosses_it(
+    desk: Path,
+) -> None:
+    takes = _desk_ready(desk)
+    frames = _double(_dark_set(72))
+    for frame in frames[30:44]:  # 0.6 s: a figure crosses the lower half only
+        frame[H * 5 // 8 : H * 7 // 8, W // 4 : W * 3 // 4] = 70
+    take = write_frames(takes / "take-ep01-t1-raw-v1.mp4", frames)
+
+    section = _section(review_take(desk, take_file=take), "Frames")
+
+    assert section.status == OK, section.lines()
+    assert section.data["stacked"] == []
+    assert len(section.data["stacked_whole_take"]) == 1
 
 
 def test_top_and_bottom_alike_over_the_whole_take_is_a_note_not_a_warning(

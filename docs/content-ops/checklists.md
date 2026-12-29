@@ -126,7 +126,7 @@ Run `fictora-produce review --desk D --episode N --take tK` on the raw take and 
 - [ ] Transcript of spoken lines with timings
 - [ ] Line check: every approved line was in the take's instructions (`check-lines`; a miss goes to engineering with the take job id)
 - [ ] Cut count from consecutive-frame compare (not scene detection), against the declared shot plan
-- [ ] Frozen or stacked double frames looked at full size (a dark set alone does not warn); board frames only at the head
+- [ ] Frozen or stacked double frames looked at full size; board frames only at the head
 - [ ] Loudness (dialogue take about −15 to −20 LUFS; below −30 needs cues)
 - [ ] Brightness vs the board
 - [ ] Beat-by-beat read against the board
