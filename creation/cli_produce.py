@@ -667,7 +667,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         refused = shared_spine_refusal(
             args.command,
             desk_arg,
-            sends=args.command in ("music-note", "rescore-music", "sound-refresh")
+            sends=args.command in ("music-note", "rescore-music")
             and bool(getattr(args, "yes", False)),
         )
         if refused:

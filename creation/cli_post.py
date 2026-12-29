@@ -51,7 +51,6 @@ POST_COMMANDS = (
             "cue",
             "set-bed",
             "music-note",
-            "sound-refresh",
             "music-feeling",
             "music",
             "rescore-music",
@@ -693,28 +692,6 @@ def add_post_parsers(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -
         help="How long to follow the episodes being put together again after applying (default 600; 0 reads once).",
     )
 
-    refresh = sub.add_parser(
-        "sound-refresh",
-        help="Only when the human asks to fix an older episode's sound: the server re-does it under today's "
-        "sound rules (nothing filmed, no voice re-rendered). Prints the server's plan (removed sounds, "
-        "turned-down sounds, room change, cost; free unless a new room sound is needed, about 3 cents); "
-        "--yes applies, follows the server and downloads the new episode as a new numbered file. Exit 0 = "
-        "planned, done or nothing to change; exit 2 = not applied, failed, or still running when --wait ran "
-        "out (run it again later and the finished file is downloaded if it is not on the desk yet).",
-    )
-    refresh.add_argument("--desk", type=Path, required=True)
-    refresh.add_argument("--episode", type=int, required=True)
-    refresh.add_argument(
-        "--yes", action="store_true", help="Apply after showing the plan."
-    )
-    refresh.add_argument(
-        "--wait",
-        type=float,
-        default=None,
-        metavar="SECONDS",
-        help="How long to follow the server after applying (default 900; 0 reads the status once).",
-    )
-
     feeling = sub.add_parser(
         "music-feeling",
         help="What this episode's music should feel like, the same question creators get in the app. "
@@ -1122,15 +1099,6 @@ def dispatch_post(args: argparse.Namespace) -> int:
             revert=args.revert,
             send_saved=args.send_saved,
             save_only=args.save_only,
-            yes=args.yes,
-            wait_seconds=DEFAULT_WAIT_SECONDS if args.wait is None else args.wait,
-        )
-    if args.command == "sound-refresh":
-        from creation.post.sound_refresh import DEFAULT_WAIT_SECONDS, run_sound_refresh
-
-        return run_sound_refresh(
-            args.desk,
-            episode=args.episode,
             yes=args.yes,
             wait_seconds=DEFAULT_WAIT_SECONDS if args.wait is None else args.wait,
         )
