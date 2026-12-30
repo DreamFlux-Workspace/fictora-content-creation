@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 from datetime import date
@@ -11,6 +12,7 @@ from typing import Any
 
 import pytest
 
+import no_live_services
 from creation import episode_commands, orchestrate
 from creation.ops.floor import init_series_desk
 from creation.ops.folder import next_versioned_path
@@ -21,6 +23,21 @@ from creation.production_state import (
     save_production,
 )
 from fake_api import FakeApi, png_bytes, spine_fixture
+
+no_live_services.install()
+
+
+@pytest.fixture(autouse=True)
+def _never_reach_live_services() -> Any:
+    """Fail a test that was stopped at a live service, and undo what it put in the environment."""
+
+    before = dict(os.environ)
+    no_live_services.blocked.clear()
+    yield
+    os.environ.clear()
+    os.environ.update(before)
+    if no_live_services.blocked:
+        pytest.fail(no_live_services.blocked[0], pytrace=False)
 
 
 def stand_in_server_draw(texts: list[str], kind: str) -> list[str]:

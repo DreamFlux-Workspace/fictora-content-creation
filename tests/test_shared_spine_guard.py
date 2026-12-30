@@ -77,7 +77,7 @@ def test_shared_spine_ok_lets_it_through(desk: Path, api: FakeApi) -> None:
 
 
 def test_a_read_only_command_is_never_refused(
-    desk: Path, capsys: pytest.CaptureFixture[str]
+    desk: Path, api: FakeApi, capsys: pytest.CaptureFixture[str]
 ) -> None:
     _copy(desk)
 

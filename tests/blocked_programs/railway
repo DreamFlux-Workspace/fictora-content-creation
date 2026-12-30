@@ -1,0 +1,3 @@
+#!/bin/sh
+echo "Tests never reach live services: this stand-in replaces the real program." >&2
+exit 97

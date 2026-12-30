@@ -334,11 +334,12 @@ def test_a_legacy_finish_never_draws_system_panels(
 
     def run(spine: str) -> tuple[list[list[str]], str]:
         spine_path.write_text(spine, encoding="utf-8")
-        calls = _recording(monkeypatch, [post_desk, REPO])
-        result, text = _run(post_desk)
+        # A context, not ``monkeypatch.undo()``: undo would also drop the suite's offline stand-ins.
+        with monkeypatch.context() as patch:
+            calls = _recording(patch, [post_desk, REPO])
+            result, text = _run(post_desk)
         assert result.complete, text
         assert "system-panels" not in [s.step for s in result.steps]
-        monkeypatch.undo()
         return [[re.sub(r"-v\d+", "-vN", a) for a in c] for c in calls], text
 
     run(without_cues)  # warm the desk (effects, bed) so both runs below start alike
