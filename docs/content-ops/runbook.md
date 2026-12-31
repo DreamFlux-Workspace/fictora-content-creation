@@ -48,6 +48,8 @@ Fixed properties of a take:
 
 The server decides camera and pace (founder, 24 Oct 2026): there is no cut tempo (punchy, slow burn, one shot) or pace choice, and the `--cut-tempo` flag is gone. An older show's stored choice is ignored. The kit sends nothing about it.
 
+The Fast or Slow cut (31 Dec 2026) is a different choice: how the finished episode is edited from the takes already filmed, Fast by default (shots tightened, voices running across cuts). Ask the human for every new show (`start --cut fast|slow`); switch a finished episode with `cut-speed --desk D --episode N --cut fast|slow [--whole-show]`, which films nothing and uses no credits.
+
 The H3 row board holds four rows at most, so four shots is the most one take can carry. Never a shot per beat.
 
 Coverage rules. Check them on the board before the board gate; a board that breaks them is fixed at the frame (`edit --frame … --set …`) and redrawn, never re-filmed:

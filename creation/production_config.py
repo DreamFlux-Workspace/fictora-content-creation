@@ -36,6 +36,9 @@ class ProductionConfig:
     #: Language the cast speaks when not English: ``ja`` / ``ko`` (or ``ja-JP`` / ``ko-KR``). Captions stay English.
     spoken_language: str | None = None
     delivery_format: str | None = None
+    #: ``fast`` or ``slow`` from ``start --cut``, sent on the DRAFT as ``cut_speed``. ``None`` sends nothing:
+    #: the server's default applies. After the draft the server owns the choice (``cut-speed``).
+    cut_speed: str | None = None
     #: An OVERRIDE of episode 1's opening action, in the human's words ("she kicks the door open"), sent
     #: on the DRAFT as ``opening_action`` (:mod:`creation.opening_action`). ``None`` (the default) sends
     #: nothing: the server's writer picks the opening action itself. Never ask the human for one.

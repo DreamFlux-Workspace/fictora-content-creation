@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Mapping, NamedTuple, Sequence
 
+from creation.capabilities import CUT_SPEED, NO_CUT_CHOICE, offers
 from creation.harness.http_util import (
     HOSTED_POST_OFF_HINT,
     JobFailed,
@@ -88,6 +89,7 @@ def draft_request_body(
     opening_action: str | None = None,
     harness_flags: Mapping[str, bool] | None = None,
     video_quality: str | None = None,
+    cut_speed: str | None = None,
 ) -> dict[str, Any]:
     """Build the ``POST /v1/prompt-video-authoring-drafts`` body: episode 1 alone, arc at episode 2.
 
@@ -117,6 +119,10 @@ def draft_request_body(
         The server's per-story harness flags, ``{name: on}`` (:mod:`creation.harness_flags`); sent as
         ``harness_flags``. ``None`` or empty sends nothing, so the body and its brief hash are unchanged.
 
+    cut_speed
+        ``fast`` or ``slow``; sent as ``cut_speed``. ``None`` sends nothing, so the body and its brief
+        hash are unchanged.
+
     Returns
     -------
     dict[str, Any]
@@ -140,6 +146,8 @@ def draft_request_body(
         body["spoken_language"] = spoken_language_tag(spoken_language)
     if delivery_format in ("letterbox", "landscape"):
         body["delivery_format"] = delivery_format
+    if cut_speed:
+        body["cut_speed"] = cut_speed
     if opening_action:
         body["opening_action"] = opening_action
     if harness_flags:
@@ -162,6 +170,7 @@ def start_draft(
     opening_action: str | None = None,
     harness_flags: Mapping[str, bool] | None = None,
     video_quality: str | None = None,
+    cut_speed: str | None = None,
     deadline_seconds: float = 1800.0,
     accept_notices: Sequence[str] = (),
     desk: str = "<desk>",
@@ -193,8 +202,8 @@ def start_draft(
         Session (its session id owns the new spine).
     prompt, preset_id, preset_version, band, video_lane, spoken_language, locale, delivery_format
         As :func:`draft_request_body`.
-    opening_action
-        As :func:`draft_request_body`.
+    opening_action, cut_speed
+        As :func:`draft_request_body`. A ``cut_speed`` on a server without the choice stops here.
     harness_flags
         As :func:`draft_request_body`, printed before the draft.
     deadline_seconds
@@ -234,6 +243,8 @@ def start_draft(
     ------
     stylised_only.BriefNoticePause
         When the brief needs a choice the operator has not acknowledged.
+    RuntimeError
+        When ``cut_speed`` was asked for and the server does not list the choice.
     """
 
     owed = stylised_only.unacknowledged(
@@ -243,6 +254,17 @@ def start_draft(
         raise stylised_only.BriefNoticePause(
             stylised_only.pause_text(owed, desk=desk, preset_id=preset_id)
         )
+    if cut_speed:
+        offered = offers(run, CUT_SPEED)
+        if offered is None:
+            raise RuntimeError(
+                "Could not ask the server whether it has a cut choice. Nothing was sent. Run step again."
+            )
+        if not offered:
+            raise RuntimeError(
+                f'{NO_CUT_CHOICE} To draft this story without the choice, set "cut_speed" to null '
+                f"in {desk}/production.config.json and run step again."
+            )
     body = draft_request_body(
         prompt=prompt,
         preset_id=preset_id,
@@ -255,6 +277,7 @@ def start_draft(
         opening_action=opening_action,
         harness_flags=harness_flags,
         video_quality=video_quality,
+        cut_speed=cut_speed,
     )
     if harness_flags:
         print(
