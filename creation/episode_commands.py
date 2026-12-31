@@ -59,6 +59,7 @@ from urllib.parse import quote
 
 import httpx
 
+from creation.capabilities import CUT_SPEEDS
 from creation import inner_voice
 from creation.finish_again import finish_again_offer_lines
 from creation.captions import is_english
@@ -8207,6 +8208,7 @@ EPISODE_COMMANDS = frozenset(
         "check-lines",
         "film",
         "finish-again",
+        "cut-speed",
         "remove-model-music",
         "collect-takes",
     }
@@ -9261,6 +9263,22 @@ def add_episode_parsers(
     finish.add_argument("--desk", type=Path, required=True)
     finish.add_argument("--episode", type=int, required=True)
 
+    cut_speed = sub.add_parser(
+        "cut-speed",
+        help=(
+            "Switch a finished episode between the fast cut and the slow cut: the same filmed takes, no new "
+            "takes and no credits. The current cut keeps playing until the new one is ready."
+        ),
+    )
+    cut_speed.add_argument("--desk", type=Path, required=True)
+    cut_speed.add_argument("--episode", type=int, required=True)
+    cut_speed.add_argument("--cut", choices=CUT_SPEEDS, required=True)
+    cut_speed.add_argument(
+        "--whole-show",
+        action="store_true",
+        help="Also make it the show's cut for every later episode.",
+    )
+
     unmusic = sub.add_parser(
         "remove-model-music",
         help=(
@@ -9693,6 +9711,16 @@ def dispatch_episode(args: argparse.Namespace) -> int:
             from creation.finish_again import run_finish_again
 
             run_finish_again(args.desk, episode=args.episode)
+            return 0
+        if args.command == "cut-speed":
+            from creation.cut_speed import run_cut_speed
+
+            run_cut_speed(
+                args.desk,
+                episode=args.episode,
+                cut=args.cut,
+                whole_show=args.whole_show,
+            )
             return 0
         if args.command == "remove-model-music":
             from creation.remove_model_music import run_remove_model_music

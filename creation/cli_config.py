@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 from dataclasses import asdict
 
+from creation.capabilities import CUT_SPEEDS
 from creation.harness_flags import parse_harness_flags
 from creation.opening_action import clean_opening_action
 from creation.production_config import ProductionConfig
@@ -37,6 +38,14 @@ def add_production_config_args(parser: argparse.ArgumentParser) -> None:
         help="Set on the draft: letterbox films a 16:9 picture shown in the 9:16 frame with a title band "
         "above and captions below; landscape films 16:9 and delivers it 16:9, with no title and its "
         "captions along the bottom (a letterboxed copy can be made later). Default: portrait.",
+    )
+    parser.add_argument(
+        "--cut",
+        default=None,
+        choices=CUT_SPEEDS,
+        help="Set on the draft: how finished episodes are cut. fast (the server's default) tightens the shots, with "
+        "voices running across the cuts; slow is the longer cut with more room between shots. Same filmed "
+        "footage either way; switch a finished episode later with cut-speed. Needs a server with the choice.",
     )
     parser.add_argument(
         "--opening-action",
@@ -121,6 +130,7 @@ def config_from_args(args: argparse.Namespace) -> ProductionConfig:
             if getattr(args, "delivery_format", None)
             else None
         ),
+        cut_speed=str(args.cut) if getattr(args, "cut", None) else None,
         voice_mode=(
             str(args.voice_mode) if getattr(args, "voice_mode", None) else None
         ),
@@ -155,6 +165,8 @@ def merge_config_from_args(
         merged.spoken_language = fresh.spoken_language
     if getattr(args, "voice_mode", None):
         merged.voice_mode = fresh.voice_mode
+    if getattr(args, "cut", None):
+        merged.cut_speed = fresh.cut_speed
     if getattr(args, "opening_action", None):
         merged.opening_action = fresh.opening_action
     if getattr(args, "harness_flags", None):

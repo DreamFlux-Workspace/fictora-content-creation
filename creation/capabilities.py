@@ -11,6 +11,38 @@ import httpx
 CAPABILITIES_PATH = "/v1/capabilities"
 #: The ``schema_version`` the kit reads.
 CAPABILITIES_SCHEMA = "fictora.drama-capabilities.v1"
+#: The server has the Fast or Slow episode cut. An older server answers 422 to ``cut_speed``, so it is
+#: sent only when the server lists this.
+CUT_SPEED = "cut_speed"
+CUT_SPEEDS = ("fast", "slow")
+NO_CUT_CHOICE = "This server has no cut choice yet. Nothing was changed."
+
+
+def offers(run: Any, name: str) -> bool | None:
+    """Whether ``GET /v1/capabilities`` lists ``name``.
+
+    Parameters
+    ----------
+    run
+        Session with ``get_optional(path) -> (status, body)``.
+    name
+        The capability's field.
+
+    Returns
+    -------
+    bool | None
+        ``None`` when the server could not be asked (no connection, or an error other than a 404).
+    """
+
+    try:
+        status, body = run.get_optional(CAPABILITIES_PATH)
+    except httpx.TransportError:
+        return None
+    if status == 404:
+        return False
+    if not 200 <= status < 300 or not isinstance(body, Mapping):
+        return None
+    return bool(body.get(name))
 
 
 def edit_limits(run: Any) -> dict[str, Any]:
@@ -56,4 +88,12 @@ def edit_limits(run: Any) -> dict[str, Any]:
     return limits
 
 
-__all__ = ["CAPABILITIES_PATH", "CAPABILITIES_SCHEMA", "edit_limits"]
+__all__ = [
+    "CAPABILITIES_PATH",
+    "CAPABILITIES_SCHEMA",
+    "CUT_SPEED",
+    "CUT_SPEEDS",
+    "NO_CUT_CHOICE",
+    "edit_limits",
+    "offers",
+]

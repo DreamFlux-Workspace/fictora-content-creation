@@ -26,6 +26,7 @@ from typing import Any, Mapping, Sequence
 
 import httpx
 
+from creation.capabilities import CUT_SPEED, NO_CUT_CHOICE, offers
 from creation.plate_traits_print import plate_traits_text, wait_for_plate_traits
 from creation.authoring_warnings import authoring_warnings, for_episode, warning_lines
 from creation.brief_lines import brief_vs_spine_lines
@@ -356,6 +357,16 @@ VIDEO_LANES_PATH = "/v1/video-lanes"
 """The server's video models (``[{lane_id, label, note, servable, default, endpoint_ids}]``)."""
 
 
+def _probe_session(session_id: str | None) -> DramaApiRunSession:
+    base, token = load_drama_api_credentials(_repo_root())
+    return DramaApiRunSession(
+        base_url=base,
+        token=token,
+        out_dir=_repo_root(),
+        session_id=session_id or env_session_id(),
+    )
+
+
 def fetch_video_lanes(session_id: str | None = None) -> list[dict[str, Any]] | None:
     """Read the server's video lane list. One authenticated GET; spends nothing.
 
@@ -374,13 +385,7 @@ def fetch_video_lanes(session_id: str | None = None) -> list[dict[str, Any]] | N
         when the story is made.
     """
 
-    base, token = load_drama_api_credentials(_repo_root())
-    probe = DramaApiRunSession(
-        base_url=base,
-        token=token,
-        out_dir=_repo_root(),
-        session_id=session_id or env_session_id(),
-    )
+    probe = _probe_session(session_id)
     try:
         status, body = probe.get_optional(VIDEO_LANES_PATH)
     except httpx.TransportError:
@@ -514,6 +519,28 @@ def resolve_video_quality(
     if refusal:
         raise RuntimeError(refusal)
     return quality
+
+
+def check_cut_speed(cut: str | None, session_id: str | None = None) -> None:
+    """Refuse ``--cut`` before anything is made when the server has no cut choice.
+
+    A server that cannot be asked passes here; the draft asks again before it sends.
+
+    Raises
+    ------
+    RuntimeError
+        When the server answered without the choice.
+    """
+
+    if not cut:
+        return
+    probe = _probe_session(session_id)
+    try:
+        offered = offers(probe, CUT_SPEED)
+    finally:
+        probe.client.close()
+    if offered is False:
+        raise RuntimeError(NO_CUT_CHOICE)
 
 
 def save_spine_snapshot(desk: Path, episode: int, spine: dict[str, Any]) -> Path:
@@ -2105,6 +2132,7 @@ def run_step(
                     spoken_language=cfg.spoken_language,
                     locale=cfg.locale,
                     delivery_format=cfg.delivery_format,
+                    cut_speed=cfg.cut_speed,
                     opening_action=cfg.opening_action,
                     harness_flags=cfg.harness_flags,
                     deadline_seconds=cfg.poll_plan_deadline_seconds,

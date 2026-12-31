@@ -41,6 +41,7 @@ from creation.line_fit import add_line_fit_parser, dispatch_line_fit
 from creation.narrator_cast import add_narrator_answer_args, interactive_ask
 from creation.ops.folder import DEFAULT_RUN_PARENT
 from creation.orchestrate import (
+    check_cut_speed,
     approve_gate,
     bind_desk,
     published_preset_lines,
@@ -132,6 +133,11 @@ def _start_replay(args: argparse.Namespace) -> int:
         return 2
     # A --delivery-format change takes the take length of the old story's band.
     args.band = source.inputs.band
+    try:
+        check_cut_speed(args.cut)
+    except RuntimeError as exc:
+        print(f"Stopped: {exc}", file=sys.stderr)
+        return 2
     config = merge_config_from_args(source.inputs.config, args)
     source = replace(source, inputs=replace(source.inputs, config=config))
     desk = start_replay(
@@ -758,6 +764,12 @@ def _run_command(args: argparse.Namespace) -> int:
                     file=sys.stderr,
                 )
                 return 2
+            if args.cut:
+                print(
+                    "Stopped: --cut is for a new story; switch a finished episode with cut-speed.",
+                    file=sys.stderr,
+                )
+                return 2
             if args.prompt:
                 print(
                     "Stopped: --spine-id attaches an existing story; leave out --prompt.",
@@ -798,6 +810,7 @@ def _run_command(args: argparse.Namespace) -> int:
             preset = resolve_preset(args.preset_id or DEFAULT_PRESET_ID)
             video_lane = resolve_video_lane(args.video_lane) or DEFAULT_VIDEO_LANE
             video_quality = resolve_video_quality(args.video_quality, args.video_lane)
+            check_cut_speed(args.cut)
             desk, state = start_new_desk(
                 args.parent,
                 args.series,
@@ -816,12 +829,21 @@ def _run_command(args: argparse.Namespace) -> int:
             return 0
         if args.command == "bind":
             prompt = text_or_file(args.prompt, flag="--prompt")
-            resolve_video_lane(
-                args.video_lane,
-                load_production(args.desk).session_id
+            desk_state = (
+                load_production(args.desk)
                 if production_path(args.desk).is_file()
-                else None,
+                else None
             )
+            if args.cut and desk_state and desk_state.spine_id:
+                print(
+                    "Stopped: this desk's story is already drafted, so --cut here would change nothing. "
+                    "Switch a finished episode with cut-speed. Nothing was changed.",
+                    file=sys.stderr,
+                )
+                return 2
+            session_id = desk_state.session_id if desk_state else None
+            resolve_video_lane(args.video_lane, session_id)
+            check_cut_speed(args.cut, session_id)
             preset_id, video_lane = bound_preset_and_lane(
                 args.desk, preset_id=args.preset_id, video_lane=args.video_lane
             )
