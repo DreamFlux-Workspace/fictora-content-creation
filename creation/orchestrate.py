@@ -357,6 +357,16 @@ VIDEO_LANES_PATH = "/v1/video-lanes"
 """The server's video models (``[{lane_id, label, note, servable, default, endpoint_ids}]``)."""
 
 
+def _probe_session(session_id: str | None) -> DramaApiRunSession:
+    base, token = load_drama_api_credentials(_repo_root())
+    return DramaApiRunSession(
+        base_url=base,
+        token=token,
+        out_dir=_repo_root(),
+        session_id=session_id or env_session_id(),
+    )
+
+
 def fetch_video_lanes(session_id: str | None = None) -> list[dict[str, Any]] | None:
     """Read the server's video lane list. One authenticated GET; spends nothing.
 
@@ -375,13 +385,7 @@ def fetch_video_lanes(session_id: str | None = None) -> list[dict[str, Any]] | N
         when the story is made.
     """
 
-    base, token = load_drama_api_credentials(_repo_root())
-    probe = DramaApiRunSession(
-        base_url=base,
-        token=token,
-        out_dir=_repo_root(),
-        session_id=session_id or env_session_id(),
-    )
+    probe = _probe_session(session_id)
     try:
         status, body = probe.get_optional(VIDEO_LANES_PATH)
     except httpx.TransportError:
@@ -530,13 +534,7 @@ def check_cut_speed(cut: str | None, session_id: str | None = None) -> None:
 
     if not cut:
         return
-    base, token = load_drama_api_credentials(_repo_root())
-    probe = DramaApiRunSession(
-        base_url=base,
-        token=token,
-        out_dir=_repo_root(),
-        session_id=session_id or env_session_id(),
-    )
+    probe = _probe_session(session_id)
     try:
         offered = offers(probe, CUT_SPEED)
     finally:

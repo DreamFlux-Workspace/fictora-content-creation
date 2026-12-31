@@ -90,7 +90,7 @@ def test_start_with_a_cut_on_an_older_server_makes_no_desk(
 ) -> None:
     assert _start(tmp_path, "--cut", cut) != 0
 
-    assert f"{NO_CHOICE} Nothing was sent." in capsys.readouterr().err
+    assert f"{NO_CHOICE} Nothing was changed." in capsys.readouterr().err
     assert [path.name for path in tmp_path.iterdir()] == ["probe"]
 
 
@@ -122,7 +122,7 @@ def test_step_stops_before_sending_a_cut_to_an_older_server(
 
     assert cli_produce.main(["step", "--desk", str(desk)]) != 0
 
-    assert f"{NO_CHOICE} Nothing was sent." in capsys.readouterr().err
+    assert f"{NO_CHOICE} Nothing was changed." in capsys.readouterr().err
     assert api.posted(DRAFTS) == []
     assert load_production(desk).phase == "new"
 
@@ -172,7 +172,7 @@ def _answer(status: str = "applied", state: str | None = "queued") -> dict[str, 
     }
 
 
-def test_switching_sends_the_choice_and_says_the_old_cut_keeps_playing(
+def test_switching_sends_the_choice_and_prints_the_servers_words(
     desk: Path, api: FakeApi, capsys: pytest.CaptureFixture[str]
 ) -> None:
     _offer_cut(api)
@@ -189,7 +189,6 @@ def test_switching_sends_the_choice_and_says_the_old_cut_keeps_playing(
     assert all(keys) and len(set(keys)) == 2
     out = capsys.readouterr().out
     assert "The server's own words." in out
-    assert "The current cut keeps playing until the new one is ready." in out
 
 
 def test_an_unchanged_episode_prints_only_the_servers_words(
@@ -203,13 +202,14 @@ def test_an_unchanged_episode_prints_only_the_servers_words(
     assert capsys.readouterr().out.strip() == "The server's own words."
 
 
-def test_switching_on_an_older_server_sends_nothing(
+def test_switching_on_an_older_server_says_it_has_no_choice(
     desk: Path, api: FakeApi, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    api.routes[("POST", SWITCH)] = (404, {"detail": "Not Found"})
+
     assert _switch(desk, "--cut", "slow") == 2
 
-    assert f"{NO_CHOICE} Nothing was sent." in capsys.readouterr().err
-    assert api.posted(SWITCH) == []
+    assert f"{NO_CHOICE} Nothing was changed." in capsys.readouterr().err
 
 
 def test_a_refused_switch_prints_the_servers_reason(
@@ -224,4 +224,4 @@ def test_a_refused_switch_prints_the_servers_reason(
     assert _switch(desk, "--cut", "fast") == 2
 
     err = capsys.readouterr().err
-    assert "This episode is being filmed." in err and "Nothing was changed" in err
+    assert "This episode is being filmed." in err

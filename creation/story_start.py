@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any, TextIO
 from urllib.parse import quote
 
+from creation.capabilities import CUT_SPEEDS
 from creation.attach_story import ATTACH_FILENAME, open_session
 from creation.captions import show_caption_style
 from creation.harness_flags import HarnessFlags, harness_flags_text, pair_arms
@@ -275,9 +276,7 @@ def read_replay_source(
         delivery_format=str(spine["delivery_format"])
         if spine.get("delivery_format") in ("letterbox", "landscape")
         else None,
-        cut_speed=spine["cut_speed"]
-        if spine.get("cut_speed") in ("fast", "slow")
-        else None,
+        cut_speed=spine["cut_speed"] if spine.get("cut_speed") in CUT_SPEEDS else None,
         # The desk's override, not the spine's episode opening_action: that is the writer's output.
         opening_action=old.opening_action,
         voice_mode=voice_mode if voice_mode in VOICE_MODES else old.voice_mode,

@@ -118,7 +118,6 @@ def draft_request_body(
     harness_flags
         The server's per-story harness flags, ``{name: on}`` (:mod:`creation.harness_flags`); sent as
         ``harness_flags``. ``None`` or empty sends nothing, so the body and its brief hash are unchanged.
-
     cut_speed
         ``fast`` or ``slow``; sent as ``cut_speed``. ``None`` sends nothing, so the body and its brief
         hash are unchanged.

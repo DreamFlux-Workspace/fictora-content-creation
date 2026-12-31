@@ -14,8 +14,8 @@ CAPABILITIES_SCHEMA = "fictora.drama-capabilities.v1"
 #: The server has the Fast or Slow episode cut. An older server answers 422 to ``cut_speed``, so it is
 #: sent only when the server lists this.
 CUT_SPEED = "cut_speed"
-#: What the operator reads when a cut was asked for on a server without it.
-NO_CUT_CHOICE = "This server has no cut choice yet. Nothing was sent."
+CUT_SPEEDS = ("fast", "slow")
+NO_CUT_CHOICE = "This server has no cut choice yet. Nothing was changed."
 
 
 def offers(run: Any, name: str) -> bool | None:
@@ -92,6 +92,7 @@ __all__ = [
     "CAPABILITIES_PATH",
     "CAPABILITIES_SCHEMA",
     "CUT_SPEED",
+    "CUT_SPEEDS",
     "NO_CUT_CHOICE",
     "edit_limits",
     "offers",

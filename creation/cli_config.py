@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 from dataclasses import asdict
 
+from creation.capabilities import CUT_SPEEDS
 from creation.harness_flags import parse_harness_flags
 from creation.opening_action import clean_opening_action
 from creation.production_config import ProductionConfig
@@ -41,7 +42,7 @@ def add_production_config_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--cut",
         default=None,
-        choices=("fast", "slow"),
+        choices=CUT_SPEEDS,
         help="Set on the draft: how finished episodes are cut. fast (the server's default) tightens the shots, with "
         "voices running across the cuts; slow is the longer cut with more room between shots. Same filmed "
         "footage either way; switch a finished episode later with cut-speed. Needs a server with the choice.",

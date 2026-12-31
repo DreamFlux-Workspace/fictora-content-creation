@@ -59,6 +59,7 @@ from urllib.parse import quote
 
 import httpx
 
+from creation.capabilities import CUT_SPEEDS
 from creation import inner_voice
 from creation.finish_again import finish_again_offer_lines
 from creation.captions import is_english
@@ -9271,7 +9272,7 @@ def add_episode_parsers(
     )
     cut_speed.add_argument("--desk", type=Path, required=True)
     cut_speed.add_argument("--episode", type=int, required=True)
-    cut_speed.add_argument("--cut", choices=("fast", "slow"), required=True)
+    cut_speed.add_argument("--cut", choices=CUT_SPEEDS, required=True)
     cut_speed.add_argument(
         "--whole-show",
         action="store_true",

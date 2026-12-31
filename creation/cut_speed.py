@@ -13,11 +13,8 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from creation.capabilities import CUT_SPEED, NO_CUT_CHOICE, offers
+from creation.capabilities import NO_CUT_CHOICE
 from creation.harness.http_util import api_error_text, older_server
-
-KEEPS_PLAYING = "The current cut keeps playing until the new one is ready."
-NO_CUT_ROUTE = "This server has no cut choice yet. Nothing was changed."
 
 
 def run_cut_speed(
@@ -46,7 +43,7 @@ def run_cut_speed(
     Raises
     ------
     CommandStopped
-        When the server has no cut choice, could not be asked, or refuses (its reason).
+        When the server has no cut choice, or refuses (its reason).
     """
 
     from creation import episode_commands as ec
@@ -57,13 +54,6 @@ def run_cut_speed(
         raise ec.CommandStopped("--episode is 1 or more")
     desk, state, run = ec._desk_session(desk)
     try:
-        offered = offers(run, CUT_SPEED)
-        if offered is None:
-            raise ec.CommandStopped(
-                "could not ask the server whether it has a cut choice. Nothing was sent. Run it again"
-            )
-        if not offered:
-            raise ec.CommandStopped(NO_CUT_CHOICE)
         episode_id = episode_id_for(run.spine(state.spine_id or ""), episode)
         # A fresh key each time: fast, slow, then fast again are three requests, and the server
         # answers "unchanged" to a repeat.
@@ -73,10 +63,10 @@ def run_cut_speed(
             idempotency_key=f"{run.prefix}-cut-speed-{episode_id}-{uuid.uuid4().hex[:12]}",
         )
         if older_server(status, answer):
-            raise ec.CommandStopped(NO_CUT_ROUTE)
+            raise ec.CommandStopped(NO_CUT_CHOICE)
         if status >= 400 or not isinstance(answer, Mapping):
             raise ec.CommandStopped(
-                f"the server did not switch the cut: {api_error_text(answer)}. Nothing was changed"
+                f"the server did not switch the cut: {api_error_text(answer)}"
             )
         text = "\n".join(_lines(answer, desk=desk, episode=episode))
         print(text, file=out)
@@ -86,20 +76,13 @@ def run_cut_speed(
 
 
 def _lines(answer: Mapping[str, Any], *, desk: Path, episode: int) -> list[str]:
-    message = str(answer.get("message") or "")
-    lines = [message]
+    lines = [str(answer.get("message") or "")]
     refinish = answer.get("refinish")
-    if answer.get("status") != "applied" or not isinstance(refinish, Mapping):
-        return lines
-    if refinish.get("state") in ("queued", "running"):
-        if "keeps playing" not in message:
-            lines.append(KEEPS_PLAYING)
+    if isinstance(refinish, Mapping) and refinish.get("state") in ("queued", "running"):
         lines.append(
             f"When it is ready, fetch it with: fictora-produce pull-episodes --desk {desk} --episode {episode}"
         )
-    elif refinish.get("reason") and str(refinish["reason"]) not in message:
-        lines.append(str(refinish["reason"]))
     return lines
 
 
-__all__ = ["KEEPS_PLAYING", "run_cut_speed"]
+__all__ = ["run_cut_speed"]
